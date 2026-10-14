@@ -62,6 +62,7 @@ const produkRoutes = require('./routes/produk.routes');
 const keranjangRoutes = require('./routes/keranjang.routes');
 const alamatRoutes = require('./routes/alamat.routes');
 const pesananRoutes = require('./routes/pesanan.routes');
+const voucherRoutes = require('./routes/voucher.routes');
 
 // Mount routes
  app.use('/api/v1/auth', authRoutes);
@@ -69,6 +70,7 @@ app.use('/api/v1/produk', produkRoutes);
 app.use('/api/v1/keranjang', keranjangRoutes);
 app.use('/api/v1/alamat', alamatRoutes);
 app.use('/api/v1/pesanan', pesananRoutes);
+app.use('/api/v1/voucher', voucherRoutes);
 
 // ============================================
 // ERROR HANDLING

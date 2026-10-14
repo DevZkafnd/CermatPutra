@@ -33,6 +33,44 @@ router.get('/', alamatController.getAlamat);
 
 /**
  * @swagger
+ * /alamat/biteship-areas:
+ *   get:
+ *     summary: Mencari area ID Biteship untuk autocomplete dropdown (frontend)
+ *     tags: [Alamat & Ongkir]
+ *     security:
+ *       - bearerAuth: []
+ *     parameters:
+ *       - name: search
+ *         in: query
+ *         required: true
+ *         schema:
+ *           type: string
+ *         example: Bojongsoang
+ *         description: Kata kunci pencarian nama kecamatan/kota
+ *     responses:
+ *       200:
+ *         description: Berhasil mengambil daftar area Biteship
+ *         content:
+ *           application/json:
+ *             schema:
+ *               $ref: '#/components/schemas/ResponseSukses'
+ *       400:
+ *         description: Parameter search wajib diisi
+ *         content:
+ *           application/json:
+ *             schema:
+ *               $ref: '#/components/schemas/ResponseError'
+ *       401:
+ *         description: Unauthorized - Token tidak valid/ditemukan
+ *         content:
+ *           application/json:
+ *             schema:
+ *               $ref: '#/components/schemas/ResponseError'
+ */
+router.get('/biteship-areas', alamatController.getBiteshipAreas);
+
+/**
+ * @swagger
  * /alamat:
  *   post:
  *     summary: Menambahkan alamat pengiriman baru untuk pengguna
@@ -229,6 +267,44 @@ router.post('/cod/verifikasi', alamatController.cekJarakCOD);
  *               $ref: '#/components/schemas/ResponseError'
  */
 router.post('/ongkir/biteship', alamatController.cekOngkirBiteship);
+
+/**
+ * @swagger
+ * /alamat/ongkir/biteship/area:
+ *   get:
+ *     summary: Mencari Area ID Biteship berdasarkan keyword wilayah/kecamatan
+ *     tags: [Alamat & Ongkir]
+ *     security:
+ *       - bearerAuth: []
+ *     parameters:
+ *       - name: keyword
+ *         in: query
+ *         required: true
+ *         schema:
+ *           type: string
+ *         example: Bojongsoang
+ *         description: Kata kunci nama kecamatan atau kota
+ *     responses:
+ *       200:
+ *         description: Berhasil mendapatkan daftar area
+ *         content:
+ *           application/json:
+ *             schema:
+ *               $ref: '#/components/schemas/ResponseSukses'
+ *       400:
+ *         description: Keyword wajib diisi
+ *         content:
+ *           application/json:
+ *             schema:
+ *               $ref: '#/components/schemas/ResponseError'
+ *       401:
+ *         description: Unauthorized - Token tidak valid/ditemukan
+ *         content:
+ *           application/json:
+ *             schema:
+ *               $ref: '#/components/schemas/ResponseError'
+ */
+router.get('/ongkir/biteship/area', alamatController.cariWilayah);
 
 /**
  * @swagger

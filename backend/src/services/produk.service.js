@@ -38,25 +38,24 @@ const bangunKondisiPencarian = (kueri) => {
   if (sinonim) {
     kataCarian.push(sinonim);
   }
-  // Bangun kondisi OR: setiap kata dicari di kolom nama DAN deskripsi
-/*  
+
+  // Bangun kondisi OR dengan whole-word matching untuk menghindari false positives
+  // (contoh: "AC" tidak akan mengembalikan "MACBOOK" atau "ACC")
   const kondisiOR = [];
   for (const kata of kataCarian) {
-    kondisiOR.push({ nama: { contains: kata, mode: 'insensitive' } });
-    kondisiOR.push({ deskripsi: { contains: kata, mode: 'insensitive' } });
+    // Whole-word match di kolom nama
+    kondisiOR.push({ nama: { equals: kata, mode: 'insensitive' } });
+    kondisiOR.push({ nama: { startsWith: `${kata} `, mode: 'insensitive' } });
+    kondisiOR.push({ nama: { endsWith: ` ${kata}`, mode: 'insensitive' } });
+    kondisiOR.push({ nama: { contains: ` ${kata} `, mode: 'insensitive' } });
+    // Whole-word match di kolom deskripsi
+    kondisiOR.push({ deskripsi: { equals: kata, mode: 'insensitive' } });
+    kondisiOR.push({ deskripsi: { startsWith: `${kata} `, mode: 'insensitive' } });
+    kondisiOR.push({ deskripsi: { endsWith: ` ${kata}`, mode: 'insensitive' } });
+    kondisiOR.push({ deskripsi: { contains: ` ${kata} `, mode: 'insensitive' } });
   }
 
   return kondisiOR;
-};
-*/
-
-const listKondisi = [];
-  for (const kata of kataCarian) {
-    listKondisi.push({ nama: { contains: kata, mode: 'insensitive' } });
-    listKondisi.push({ deskripsi: { contains: kata, mode: 'insensitive' } });
-  }
-
-  return listKondisi;
 };
 
 /**

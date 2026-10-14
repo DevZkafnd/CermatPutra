@@ -14,8 +14,8 @@ const opsiSwagger = {
     },
     servers: [
       {
-        url: 'http://localhost:3001/api/v1',
-        description: 'Development Server (Docker)',
+        url: '/api/v1',
+        description: 'Current Host (Auto-detected)',
       },
     ],
     components: {

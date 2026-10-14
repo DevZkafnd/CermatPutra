@@ -36,6 +36,7 @@ const tambahAlamat = async (penggunaId, data) => {
       kode_pos: data.kode_pos,
       latitude: data.latitude ? parseFloat(data.latitude) : null,
       longitude: data.longitude ? parseFloat(data.longitude) : null,
+      biteship_area_id: data.biteship_area_id || null,
       is_utama: isUtama,
     },
   });
@@ -92,6 +93,7 @@ const updateAlamat = async (penggunaId, alamatId, data) => {
   if (data.kode_pos !== undefined) dataUpdate.kode_pos = data.kode_pos;
   if (data.latitude !== undefined) dataUpdate.latitude = data.latitude ? parseFloat(data.latitude) : null;
   if (data.longitude !== undefined) dataUpdate.longitude = data.longitude ? parseFloat(data.longitude) : null;
+  if (data.biteship_area_id !== undefined) dataUpdate.biteship_area_id = data.biteship_area_id || null;
   if (data.is_utama !== undefined) dataUpdate.is_utama = data.is_utama;
 
   const alamatDiperbarui = await prisma.alamat.update({

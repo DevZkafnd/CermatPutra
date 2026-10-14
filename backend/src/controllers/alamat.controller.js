@@ -19,6 +19,26 @@ const getAlamat = async (req, res, next) => {
 };
 
 /**
+ * Ambil daftar area Biteship berdasarkan pencarian
+ * GET /api/v1/alamat/biteship-areas?search=...
+ */
+const getBiteshipAreas = async (req, res, next) => {
+  try {
+    const { search } = req.query;
+
+    if (!search) {
+      return responseError(res, 'Parameter search wajib diisi', 400);
+    }
+
+    const areas = await ongkirService.getBiteshipAreas(search);
+
+    return responseSuccess(res, areas, 'Berhasil mengambil daftar area Biteship', 200);
+  } catch (error) {
+    next(error);
+  }
+};
+
+/**
  * Tambah alamat baru untuk pengguna yang sedang login
  * POST /api/v1/alamat
  */
@@ -121,11 +141,33 @@ const cekOngkirBiteship = async (req, res, next) => {
   }
 };
 
+/**
+ * Cari area/wilayah Biteship berdasarkan keyword untuk mendapatkan area ID
+ * GET /api/v1/alamat/ongkir/biteship/area?keyword=...
+ */
+const cariWilayah = async (req, res, next) => {
+  try {
+    const { keyword } = req.query;
+
+    if (!keyword) {
+      return responseError(res, 'Keyword pencarian wilayah wajib diisi', 400);
+    }
+
+    const daftarArea = await ongkirService.cariAreaBiteship(keyword);
+
+    return responseSuccess(res, daftarArea, 'Berhasil mendapatkan daftar area', 200);
+  } catch (error) {
+    next(error);
+  }
+};
+
 module.exports = {
   getAlamat,
+  getBiteshipAreas,
   tambahAlamat,
   updateAlamat,
   hapusAlamat,
   cekJarakCOD,
   cekOngkirBiteship,
+  cariWilayah,
 };
