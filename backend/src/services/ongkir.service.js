@@ -1,7 +1,81 @@
-// Service untuk kalkulasi jarak COD dan tarif ongkos kirim via Biteship API
+// Service untuk kalkulasi ongkos kirim via Biteship API (Native Integration)
+const axios = require('axios');
+
+const BITESHIP_API_KEY = process.env.BITESHIP_API_KEY;
+const BITESHIP_ORIGIN_AREA_ID = process.env.BITESHIP_ORIGIN_AREA_ID;
+
+if (!BITESHIP_API_KEY) {
+  throw new Error('BITESHIP_API_KEY tidak ditemukan di environment variables');
+}
+
+if (!BITESHIP_ORIGIN_AREA_ID) {
+  throw new Error('BITESHIP_ORIGIN_AREA_ID tidak ditemukan di environment variables');
+}
 
 /**
- * Hitung jarak antara dua koordinat menggunakan rumus Haversine
+ * Ambil daftar area Biteship berdasarkan pencarian (untuk autocomplete frontend)
+ * @param {string} searchInput - Kata kunci pencarian wilayah
+ * @returns {Promise<Object>} Response dari Biteship Maps API
+ */
+const getBiteshipAreas = async (searchInput) => {
+  try {
+    const response = await axios.get('https://api.biteship.com/v1/maps/areas', {
+      params: {
+        countries: 'ID',
+        input: searchInput,
+        type: 'single',
+      },
+      headers: {
+        Authorization: BITESHIP_API_KEY,
+      },
+    });
+
+    return response.data;
+  } catch (error) {
+    if (error.response) {
+      throw new Error(`Biteship API Error: ${error.response.data.message || error.response.statusText}`);
+    }
+    throw new Error(`Gagal mengambil area Biteship: ${error.message}`);
+  }
+};
+
+/**
+ * Hitung tarif ongkos kirim menggunakan Biteship Rates API
+ * @param {string} destinationAreaId - Biteship area ID tujuan
+ * @param {Array} items - Array item produk dengan struktur { name, value, weight, quantity }
+ * @param {string} couriers - Kode kurir dipisahkan koma (contoh: "jne,jnt,sicepat")
+ * @returns {Promise<Object>} Response dari Biteship Rates API
+ */
+const calculateShippingRates = async (destinationAreaId, items, couriers = 'jne,jnt,sicepat') => {
+  try {
+    const response = await axios.post(
+      'https://api.biteship.com/v1/rates/couriers',
+      {
+        origin_area_id: BITESHIP_ORIGIN_AREA_ID,
+        destination_area_id: destinationAreaId,
+        couriers,
+        items,
+      },
+      {
+        headers: {
+          Authorization: BITESHIP_API_KEY,
+          'Content-Type': 'application/json',
+        },
+      }
+    );
+
+    return response.data;
+  } catch (error) {
+    if (error.response) {
+      throw new Error(`Biteship API Error: ${error.response.data.message || error.response.statusText}`);
+    }
+    throw new Error(`Gagal menghitung ongkir: ${error.message}`);
+  }
+};
+
+/**
+ * DEPRECATED: Hitung jarak antara dua koordinat menggunakan rumus Haversine
+ * (Kept for backward compatibility with existing COD verification)
  * @param {number} lat1 - Latitude titik asal
  * @param {number} lon1 - Longitude titik asal
  * @param {number} lat2 - Latitude titik tujuan
@@ -30,7 +104,8 @@ const hitungJarakHaversine = (lat1, lon1, lat2, lon2) => {
 };
 
 /**
- * Verifikasi apakah lokasi tujuan masuk dalam radius COD (maks 50 km dari gudang)
+ * DEPRECATED: Verifikasi apakah lokasi tujuan masuk dalam radius COD (maks 50 km dari gudang)
+ * (Kept for backward compatibility - recommend using Biteship for actual shipping)
  * @param {number} destLat - Latitude tujuan pengiriman
  * @param {number} destLng - Longitude tujuan pengiriman
  * @returns {Object} { bisa_cod: boolean, jarak_km: number }
@@ -50,7 +125,7 @@ const verifikasiCOD = (destLat, destLng) => {
 };
 
 /**
- * Dapatkan daftar tarif pengiriman dari Biteship API (dengan mock mode untuk test key)
+ * DEPRECATED: Legacy wrapper - use calculateShippingRates instead
  * @param {string} originAreaId - ID area asal pengiriman (Biteship area ID)
  * @param {string} destinationAreaId - ID area tujuan pengiriman (Biteship area ID)
  * @param {string} couriers - Daftar kurir dipisahkan koma, misal: 'jne,jnt,sicepat'
@@ -58,71 +133,25 @@ const verifikasiCOD = (destLat, destLng) => {
  * @returns {Array} Daftar tarif pengiriman dari berbagai kurir
  */
 const hitungOngkirEkspedisi = async (originAreaId, destinationAreaId, couriers, items) => {
-  const biteshipApiKey = process.env.BITESHIP_API_KEY;
-  if (!biteshipApiKey) {
-    throw new Error('BITESHIP_API_KEY tidak ditemukan di environment variables');
-  }
+  const result = await calculateShippingRates(destinationAreaId, items, couriers);
+  return result.pricing || result.data || [];
+};
 
-  // Mock mode: gunakan data simulasi jika API key adalah test key (tidak mengurangi saldo)
-  if (biteshipApiKey.startsWith('biteship_test.')) {
-    const totalGram = items.reduce((total, item) => total + (item.weight * item.quantity), 0);
-    let totalKg = Math.ceil(totalGram / 1000);
-    if (!totalKg || isNaN(totalKg) || totalKg <= 0) totalKg = 1;
-
-    return [
-      {
-        company: 'jne',
-        courier_name: 'JNE',
-        courier_code: 'jne',
-        courier_service_name: 'REG',
-        duration: '1-2 DAYS',
-        price: 9000 * totalKg,
-      },
-      {
-        company: 'jnt',
-        courier_name: 'J&T',
-        courier_code: 'jnt',
-        courier_service_name: 'EZ',
-        duration: '2-3 DAYS',
-        price: 11000 * totalKg,
-      },
-      {
-        company: 'sicepat',
-        courier_name: 'SiCepat',
-        courier_code: 'sicepat',
-        courier_service_name: 'REG',
-        duration: '1-3 DAYS',
-        price: 10000 * totalKg,
-      },
-    ];
-  }
-
-  // Production mode: panggil Biteship API secara langsung
-  const respon = await fetch('https://api.biteship.com/v1/rates/couriers', {
-    method: 'POST',
-    headers: {
-      'Authorization': biteshipApiKey,
-      'Content-Type': 'application/json',
-    },
-    body: JSON.stringify({
-      origin_area_id: originAreaId,
-      destination_area_id: destinationAreaId,
-      couriers: couriers,
-      items: items,
-    }),
-  });
-
-  const dataRespon = await respon.json();
-
-  if (!respon.ok) {
-    throw new Error(`Biteship API error: ${dataRespon.error || dataRespon.message || 'Gagal mengambil tarif pengiriman'}`);
-  }
-
-  return dataRespon.pricing || dataRespon.data || [];
+/**
+ * DEPRECATED: Legacy wrapper - use getBiteshipAreas instead
+ * @param {string} keyword - Kata kunci pencarian wilayah (nama kota/kecamatan)
+ * @returns {Array} Daftar area yang cocok dengan keyword
+ */
+const cariAreaBiteship = async (keyword) => {
+  const result = await getBiteshipAreas(keyword);
+  return result.areas || [];
 };
 
 module.exports = {
+  getBiteshipAreas,
+  calculateShippingRates,
   hitungJarakHaversine,
   verifikasiCOD,
   hitungOngkirEkspedisi,
+  cariAreaBiteship,
 };

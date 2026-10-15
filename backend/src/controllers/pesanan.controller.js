@@ -1,16 +1,15 @@
-// Controller untuk manajemen pesanan dan checkout
+// Controller untuk manajemen pesanan dan checkout otomatis dari keranjang
 const pesananService = require('../services/pesanan.service');
 const { responseSuccess, responseError } = require('../utils/response.util');
 
 /**
- * Proses checkout dan buat pesanan baru
+ * Checkout otomatis dari keranjang pengguna
  * POST /api/v1/pesanan/checkout
  */
 const checkout = async (req, res, next) => {
   try {
     const penggunaId = req.pengguna.id;
     const hasil = await pesananService.buatPesanan(penggunaId, req.body);
-
     return responseSuccess(res, hasil, 'Berhasil membuat pesanan', 201);
   } catch (error) {
     if (
@@ -31,14 +30,12 @@ const checkout = async (req, res, next) => {
 };
 
 /**
- * Terima notifikasi webhook dari Midtrans
+ * Terima notifikasi webhook dari Midtrans (endpoint publik)
  * POST /api/v1/pesanan/webhook
- * Endpoint ini publik - tidak memerlukan JWT (Midtrans yang menembak langsung)
  */
 const webhookMidtrans = async (req, res, next) => {
   try {
     const hasil = await pesananService.prosesWebhookMidtrans(req.body);
-
     return res.status(200).json({
       sukses: true,
       pesan: 'Notifikasi berhasil diproses',
@@ -46,25 +43,20 @@ const webhookMidtrans = async (req, res, next) => {
     });
   } catch (error) {
     if (error.message.includes('Signature key tidak valid')) {
-      return res.status(403).json({
-        sukses: false,
-        pesan: error.message,
-        data: null,
-      });
+      return res.status(403).json({ sukses: false, pesan: error.message, data: null });
     }
     next(error);
   }
 };
 
 /**
- * Ambil riwayat pesanan pengguna yang sedang login
+ * Ambil riwayat pesanan pengguna
  * GET /api/v1/pesanan
  */
 const getRiwayatPesanan = async (req, res, next) => {
   try {
     const penggunaId = req.pengguna.id;
     const daftarPesanan = await pesananService.getRiwayatPesanan(penggunaId);
-
     return responseSuccess(res, daftarPesanan, 'Berhasil mengambil riwayat pesanan', 200);
   } catch (error) {
     next(error);
@@ -72,16 +64,14 @@ const getRiwayatPesanan = async (req, res, next) => {
 };
 
 /**
- * Ambil detail satu pesanan milik pengguna
+ * Ambil detail satu pesanan
  * GET /api/v1/pesanan/:id
  */
 const getDetailPesanan = async (req, res, next) => {
   try {
     const penggunaId = req.pengguna.id;
     const { id } = req.params;
-
     const pesanan = await pesananService.getDetailPesanan(penggunaId, id);
-
     return responseSuccess(res, pesanan, 'Berhasil mengambil detail pesanan', 200);
   } catch (error) {
     if (error.message === 'Pesanan tidak ditemukan') {
