@@ -23,11 +23,11 @@ const { verifikasiToken } = require('../middlewares/auth.middleware');
  *             properties:
  *               nama:
  *                 type: string
- *                 example: Skye Tester
+ *                 example: Putra Cermat Tangguh
  *               email:
  *                 type: string
  *                 format: email
- *                 example: skye@contoh.com
+ *                 example: user@cermatputra.com
  *               kata_sandi:
  *                 type: string
  *                 format: password
@@ -91,7 +91,7 @@ router.post('/register', register);
  *               email:
  *                 type: string
  *                 format: email
- *                 example: skye@contoh.com
+ *                 example: user@cermatputra.com
  *               kata_sandi:
  *                 type: string
  *                 format: password

@@ -3,7 +3,7 @@
 Dokumentasi lengkap semua endpoint API yang tersedia di backend E-Commerce B2C.
 
 **Base URL:** `/api/v1`  
-**Swagger UI:** `http://localhost:3001/api-docs` atau `https://cp-api.xerme.work/api-docs`
+**Swagger UI:** `http://localhost:3001/api/v1/docs` atau `https://cp-api.xerme.work/api/v1/docs`
 
 ---
 
@@ -148,7 +148,7 @@ GET /api/v1/produk?kueri=laptop&kategori=elektronik&halaman=1&batas=20
         "harga": 15000000,
         "berat_gram": 1500,
         "stok": 50,
-        "gambar_url": "/uploads/produk-1234567890.jpg",
+        "gambar_url": "https://res.cloudinary.com/your-cloud/image/upload/v1234567890/ecommerce_produk/laptop-gaming-pro-x.jpg",
         "is_aktif": true,
         "kategori": {
           "id": "uuid",
@@ -187,7 +187,7 @@ Mendapatkan detail lengkap produk beserta ulasan.
     "harga": 15000000,
     "berat_gram": 1500,
     "stok": 50,
-    "gambar_url": "/uploads/produk-1234567890.jpg",
+    "gambar_url": "https://res.cloudinary.com/your-cloud/image/upload/v1234567890/ecommerce_produk/laptop-gaming-pro-x.jpg",
     "is_aktif": true,
     "kategori": {
       "id": "uuid",
@@ -229,7 +229,7 @@ Content-Type: multipart/form-data
 - `harga` (integer, required)
 - `berat_gram` (integer, required)
 - `stok` (integer, required)
-- `gambar` (file, optional) - Max 5MB, jpg/jpeg/png/webp
+- `gambar` (file, optional) - Uploaded to Cloudinary, jpg/jpeg/png/webp, auto-resized to 800x800px limit
 
 **Response (201 Created):**
 ```json
@@ -240,7 +240,7 @@ Content-Type: multipart/form-data
     "id": "uuid",
     "nama": "Laptop Gaming Pro X",
     "slug": "laptop-gaming-pro-x",
-    "gambar_url": "/uploads/produk-1234567890.jpg",
+    "gambar_url": "https://res.cloudinary.com/your-cloud/image/upload/v1234567890/ecommerce_produk/laptop-gaming-pro-x.jpg",
     ...
   }
 }
@@ -308,7 +308,7 @@ Mendapatkan keranjang belanja dengan kalkulasi total otomatis.
           "id": "uuid",
           "nama": "Laptop Gaming Pro X",
           "harga": 15000000,
-          "gambar_url": "/uploads/produk-xxx.jpg",
+          "gambar_url": "https://res.cloudinary.com/your-cloud/image/upload/v1234567890/ecommerce_produk/laptop-gaming-pro-x.jpg",
           "stok": 50
         },
         "subtotal": 30000000
@@ -930,8 +930,10 @@ Endpoint yang support pagination menggunakan query parameters:
 
 ### File Upload
 Endpoint upload gambar menggunakan `Content-Type: multipart/form-data`.
-- Max file size: 5MB
+- Cloud storage: Cloudinary
+- Auto-transformation: 800x800px limit
 - Supported formats: jpg, jpeg, png, webp
+- Image URLs returned in format: `https://res.cloudinary.com/{cloud_name}/image/upload/...`
 
 ---
 

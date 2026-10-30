@@ -67,7 +67,18 @@ const calculateShippingRates = async (destinationAreaId, items, couriers = 'jne,
     return response.data;
   } catch (error) {
     if (error.response) {
-      throw new Error(`Biteship API Error: ${error.response.data.message || error.response.statusText}`);
+      // Log the full error details for debugging
+      console.error('Biteship API Error Details:', JSON.stringify(error.response.data, null, 2));
+      
+      // Throw error with actual Biteship response details
+      const errorMessage = error.response.data.error || error.response.data.message || error.response.statusText;
+      const errorDetails = error.response.data.errors || error.response.data.details || null;
+      
+      const fullErrorMessage = errorDetails 
+        ? `Biteship API Error: ${errorMessage}. Details: ${JSON.stringify(errorDetails)}`
+        : `Biteship API Error: ${errorMessage}`;
+      
+      throw new Error(fullErrorMessage);
     }
     throw new Error(`Gagal menghitung ongkir: ${error.message}`);
   }
