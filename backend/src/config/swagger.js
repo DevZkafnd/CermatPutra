@@ -46,8 +46,8 @@ const opsiSwagger = {
           type: 'object',
           properties: {
             id: { type: 'string', format: 'uuid', example: 'a1b2c3d4-e5f6-7890-abcd-ef1234567890' },
-            nama: { type: 'string', example: 'Skye Tester' },
-            email: { type: 'string', format: 'email', example: 'skye@contoh.com' },
+            nama: { type: 'string', example: 'Putra Cermat Tangguh' },
+            email: { type: 'string', format: 'email', example: 'user@cermatputra.com' },
             nomor_telepon: { type: 'string', example: '081234567890' },
             role: { type: 'string', enum: ['PELANGGAN', 'ADMIN', 'SUPER_ADMIN'], example: 'PELANGGAN' },
             dibuat_pada: { type: 'string', format: 'date-time' },
