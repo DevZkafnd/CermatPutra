@@ -19,10 +19,21 @@ export default function HalamanProdukPerKategori() {
   const slug = typeof params.slug === 'string' ? params.slug : '';
   const subkategori = searchParams.get('sub') || '';
   const [halaman, setHalaman] = useState(1);
-  const kategoriAktif = useMemo(
-    () => dummyKategoriProduk.find((item) => item.slug === slug),
-    [slug]
-  );
+
+  // PERBAIKAN: Bikin logic fallback biar ngga error kalo kategori DB ngga ada di dummy
+  const kategoriAktif = useMemo(() => {
+    const found = dummyKategoriProduk.find((item) => item.slug === slug);
+    if (found) return found;
+
+    // Kalo ngga ketemu di dummy, kita sulap slug (contoh: "laptop-gaming" jadi "Laptop Gaming")
+    const namaFormat = slug
+      .split('-')
+      .map(word => word.charAt(0).toUpperCase() + word.slice(1))
+      .join(' ');
+
+    return { nama: namaFormat, slug: slug, icon_key: 'default' };
+  }, [slug]);
+
   const { produk, loading, error, pagination } = useProduk({
     halaman,
     batas: 12,
@@ -31,18 +42,9 @@ export default function HalamanProdukPerKategori() {
   });
 
   useEffect(() => {
-    if (!kategoriAktif) return;
     const title = subkategori ? `${kategoriAktif.nama} ${subkategori}` : kategoriAktif.nama;
     document.title = `${title} - Cermat Putra`;
   }, [kategoriAktif, subkategori]);
-
-  if (!kategoriAktif) {
-    return (
-      <div className="container mx-auto px-4 py-12">
-        <Alert type="error" message="Kategori tidak ditemukan." />
-      </div>
-    );
-  }
 
   if (loading) {
     return (
@@ -92,6 +94,7 @@ export default function HalamanProdukPerKategori() {
         </div>
 
         <div className="mb-6">
+          {/* Tetep panggil ShortcutKategori pakai data dummy UI lu */}
           <ShortcutKategori kategori={[...dummyKategoriProduk]} activeSlug={kategoriAktif.slug} />
         </div>
 
@@ -103,7 +106,7 @@ export default function HalamanProdukPerKategori() {
                 {subkategori ? `${kategoriAktif.nama} ${subkategori}` : `Produk ${kategoriAktif.nama}`}
               </h2>
             </div>
-            <p className="text-sm text-gray-500">{produk.length} produk ditampilkan</p>
+            {/* HAPUS JUMLAH PRODUK KARENA API BIASANYA CUMA NGASIH TOTAL DI PAGINATION, BUKAN DI ARRAY CURRENT PAGE */}
           </div>
 
           <div className={productGridClassName}>

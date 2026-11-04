@@ -1,19 +1,9 @@
 'use client';
 
-import { useEffect, useState } from 'react';
-import dynamic from 'next/dynamic';
-import { useMap } from 'react-leaflet';
+import { useEffect, useState, useRef } from 'react';
+import Map, { MapRef } from 'react-map-gl/maplibre';
 import type { Location } from '@/types/ui.types';
-
-// Dynamic import untuk menghindari issue server-side rendering
-const MapContainer = dynamic(
-  () => import('react-leaflet').then(mod => mod.MapContainer),
-  { ssr: false }
-);
-const TileLayer = dynamic(
-  () => import('react-leaflet').then(mod => mod.TileLayer),
-  { ssr: false }
-);
+import 'maplibre-gl/dist/maplibre-gl.css';
 
 interface MapComponentProps {
   location?: Location;
@@ -21,34 +11,33 @@ interface MapComponentProps {
   interactive?: boolean;
 }
 
-// Sub-component untuk update peta secara reaktif saat props location berubah
-function MapUpdater({ location }: { location: Location }) {
-  const map = useMap();
+export function MapComponent({ location, onMapClick, interactive = false }: MapComponentProps) {
+  const [mounted, setMounted] = useState(false);
+  const mapRef = useRef<MapRef>(null);
 
   useEffect(() => {
-    if (location) {
+    setMounted(true);
+  }, []);
+
+  // Update map center when location prop changes
+  useEffect(() => {
+    if (mounted && location && mapRef.current) {
+      const map = mapRef.current.getMap();
       const currentCenter = map.getCenter();
+
       // Only update if location actually changed
       if (
         Math.abs(currentCenter.lat - location.lat) > 0.00001 ||
         Math.abs(currentCenter.lng - location.lng) > 0.00001
       ) {
-        map.setView([location.lat, location.lng], map.getZoom());
+        map.flyTo({
+          center: [location.lng, location.lat],
+          zoom: 15,
+          duration: 1000
+        });
       }
     }
-  }, [location, map]);
-
-  return null;
-}
-
-export function MapComponent({ location, onMapClick, interactive = false }: MapComponentProps) {
-  const [mounted, setMounted] = useState(false);
-  const [L, setL] = useState<any>(null);
-
-  useEffect(() => {
-    setMounted(true);
-    import('leaflet').then(leaflet => setL(leaflet));
-  }, []);
+  }, [location, mounted]);
 
   // NO DEFAULT LOCATION - only show map if valid location provided
   if (!location) {
@@ -64,7 +53,7 @@ export function MapComponent({ location, onMapClick, interactive = false }: MapC
     );
   }
 
-  if (!mounted || !L) {
+  if (!mounted) {
     return (
       <div className="w-full h-80 bg-gray-100 rounded-xl border border-gray-200 flex items-center justify-center">
         <div className="text-center">
@@ -81,37 +70,55 @@ export function MapComponent({ location, onMapClick, interactive = false }: MapC
       onClick={onMapClick}
       style={{ isolation: 'isolate' }}
     >
-      <MapContainer
-        center={[location.lat, location.lng]}
-        zoom={15}
-        scrollWheelZoom={false}
-        dragging={false}
+      <Map
+        ref={mapRef}
+        initialViewState={{
+          longitude: location.lng,
+          latitude: location.lat,
+          zoom: 15
+        }}
+        mapStyle={{
+          version: 8,
+          sources: {
+            'osm-tiles': {
+              type: 'raster',
+              tiles: ['https://a.tile.openstreetmap.org/{z}/{x}/{y}.png'],
+              tileSize: 256,
+              attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
+            }
+          },
+          layers: [
+            {
+              id: 'osm-tiles-layer',
+              type: 'raster',
+              source: 'osm-tiles',
+              minzoom: 0,
+              maxzoom: 19
+            }
+          ]
+        }}
+        scrollZoom={false}
+        dragPan={false}
+        dragRotate={false}
         doubleClickZoom={false}
-        zoomControl={false}
-        touchZoom={false}
-        boxZoom={false}
+        touchZoomRotate={false}
+        touchPitch={false}
         keyboard={false}
-        style={{ height: '100%', width: '100%' }}
-      >
-        <TileLayer
-          attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
-          url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
-        />
-        <MapUpdater location={location} />
-      </MapContainer>
+        style={{ width: '100%', height: '100%' }}
+      />
 
       {/* Center Pin (Static) */}
       <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-full pointer-events-none z-[400]">
-        <svg 
-          width="48" 
-          height="48" 
-          viewBox="0 0 24 24" 
-          fill="none" 
+        <svg
+          width="48"
+          height="48"
+          viewBox="0 0 24 24"
+          fill="none"
           xmlns="http://www.w3.org/2000/svg"
           className="drop-shadow-lg"
         >
-          <path 
-            d="M12 2C8.13 2 5 5.13 5 9c0 5.25 7 13 7 13s7-7.75 7-13c0-3.87-3.13-7-7-7z" 
+          <path
+            d="M12 2C8.13 2 5 5.13 5 9c0 5.25 7 13 7 13s7-7.75 7-13c0-3.87-3.13-7-7-7z"
             fill="#DC2626"
             stroke="#FFF"
             strokeWidth="1"

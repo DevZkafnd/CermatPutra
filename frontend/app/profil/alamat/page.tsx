@@ -1,11 +1,11 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useState, useCallback } from 'react';
 import { useRouter } from 'next/navigation';
 import { useAuth } from '@/context/AuthContext';
 import Loading from '@/components/common/Loading';
 import Alert from '@/components/common/Alert';
-import { getDummyAlamatList, setDummyAlamatUtama, deleteDummyAlamat } from '@/lib/data/dummyData';
+import apiClient from '@/lib/api';
 import { AlamatPengguna } from '@/types/pengguna.types';
 
 const MAX_ADDRESSES = 5;
@@ -18,16 +18,78 @@ export default function HalamanAlamat() {
   const [success, setSuccess] = useState<string | null>(null);
   const [alamatList, setAlamatList] = useState<AlamatPengguna[]>([]);
 
+  const fetchAlamat = useCallback(async () => {
+    try {
+      setLoading(true);
+      setError(null);
+
+      // TODO: Sesuaikan endpoint ini dengan rute API backend lu
+      const res = await apiClient.get('/alamat');
+
+      // Asumsi API mengembalikan array di dalam res.data.data
+      setAlamatList(res.data?.data || []);
+    } catch (err: any) {
+      console.error('Gagal mengambil daftar alamat:', err);
+      setError(err.response?.data?.message || 'Gagal memuat daftar alamat dari server');
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
   useEffect(() => {
     if (!token) {
       router.push('/login');
       return;
     }
 
-    setLoading(true);
-    setAlamatList(getDummyAlamatList());
-    setLoading(false);
-  }, [token, router]);
+    fetchAlamat();
+  }, [token, router, fetchAlamat]);
+
+  const clearMessages = () => {
+    setTimeout(() => {
+      setSuccess(null);
+      setError(null);
+    }, 3000);
+  };
+
+  const handleSetUtama = async (id: string) => {
+    try {
+      setError(null);
+      // TODO: Sesuaikan endpoint update alamat utama
+      await apiClient.put(`/alamat/${id}/utama`);
+
+      setSuccess('Alamat utama berhasil diubah');
+      fetchAlamat(); // Tarik ulang data terbaru dari server
+    } catch (err: any) {
+      setError(err.response?.data?.message || 'Gagal mengubah alamat utama');
+    } finally {
+      clearMessages();
+    }
+  };
+
+  const handleHapus = async (id: string) => {
+    try {
+      setError(null);
+      // TODO: Sesuaikan endpoint hapus alamat
+      await apiClient.delete(`/alamat/${id}`);
+
+      setSuccess('Alamat berhasil dihapus');
+      fetchAlamat(); // Tarik ulang data terbaru dari server
+    } catch (err: any) {
+      setError(err.response?.data?.message || 'Gagal menghapus alamat');
+    } finally {
+      clearMessages();
+    }
+  };
+
+  const handleTambahAlamat = () => {
+    if (alamatList.length >= MAX_ADDRESSES) {
+      setError(`Maksimal ${MAX_ADDRESSES} alamat`);
+      clearMessages();
+      return;
+    }
+    router.push('/profil/alamat/tambah');
+  };
 
   if (loading) {
     return (
@@ -38,29 +100,6 @@ export default function HalamanAlamat() {
       </div>
     );
   }
-
-  const handleSetUtama = (id: string) => {
-    const next = setDummyAlamatUtama(id);
-    setAlamatList(next);
-    setSuccess('Alamat utama berhasil diubah');
-    setTimeout(() => setSuccess(null), 3000);
-  };
-
-  const handleHapus = (id: string) => {
-    const next = deleteDummyAlamat(id);
-    setAlamatList(next);
-    setSuccess('Alamat berhasil dihapus');
-    setTimeout(() => setSuccess(null), 3000);
-  };
-
-  const handleTambahAlamat = () => {
-    if (alamatList.length >= MAX_ADDRESSES) {
-      setError(`Maksimal ${MAX_ADDRESSES} alamat`);
-      setTimeout(() => setError(null), 3000);
-      return;
-    }
-    router.push('/profil/alamat/tambah');
-  };
 
   const canAddMore = alamatList.length < MAX_ADDRESSES;
 

@@ -32,92 +32,30 @@ body {
 }
 
 /* ========================================
-   LEAFLET Z-INDEX MANAGEMENT
-   Ensures Leaflet components stay below navbar and modals
+   MAPLIBRE GL JS Z-INDEX MANAGEMENT
+   Ensures MapLibre components stay below navbar and modals
    ======================================== */
 
-/* Reset Leaflet container to prevent z-index escalation */
-.leaflet-container {
-  z-index: 0 !important;
+/* MapLibre container base styling */
+.maplibregl-map {
   position: relative;
-  /* Create new stacking context without high z-index */
+  z-index: 0;
   isolation: isolate;
 }
 
-/* All Leaflet panes inherit z-index: auto */
-.leaflet-pane {
-  z-index: auto !important;
-  position: absolute;
+/* MapLibre controls styling */
+.maplibregl-ctrl-attrib {
+  font-size: 11px !important;
+  background-color: rgba(255, 255, 255, 0.7) !important;
+  padding: 2px 5px !important;
 }
 
-.leaflet-map-pane {
-  z-index: auto !important;
-}
-
-.leaflet-tile-pane {
-  z-index: auto !important;
-  z-index: 2 !important;
-}
-
-.leaflet-overlay-pane {
-  z-index: auto !important;
-  z-index: 7 !important;
-}
-
-.leaflet-shadow-pane {
-  z-index: auto !important;
-  z-index: 5 !important;
-}
-
-.leaflet-marker-pane {
-  z-index: auto !important;
-  z-index: 6 !important;
-}
-
-.leaflet-tooltip-pane {
-  z-index: auto !important;
-  z-index: 650 !important;
-}
-
-/* Leaflet popups - MUST stay low */
-.leaflet-popup-pane {
-  z-index: auto !important;
-  z-index: 8 !important;
-}
-
-.leaflet-popup {
-  z-index: 8 !important;
-}
-
-/* Leaflet controls - keep low */
-.leaflet-control-container {
-  z-index: 10 !important;
-  pointer-events: none;
-}
-
-.leaflet-top,
-.leaflet-bottom {
+.maplibregl-ctrl-bottom-right {
   z-index: 10 !important;
 }
 
-.leaflet-top .leaflet-control,
-.leaflet-bottom .leaflet-control {
-  z-index: 10 !important;
-  pointer-events: auto;
-}
-
-/* Zoom controls stay visible but below navbar */
-.leaflet-control-zoom {
-  z-index: 10 !important;
-}
-
-/* Prevent Leaflet attribution from appearing above anything */
-.leaflet-control-attribution {
-  z-index: 9 !important;
-}
-
-/* Constrain Leaflet children within container */
-.leaflet-container * {
+/* Ensure MapLibre canvas stays contained */
+.maplibregl-canvas-container {
   box-sizing: border-box;
 }
 

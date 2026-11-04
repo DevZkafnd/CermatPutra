@@ -41,6 +41,7 @@ export interface AlamatPengguna {
   alamat_lengkap: string;
   latitude?: string;
   longitude?: string;
+  biteship_area_id?: string | null;
   is_utama: boolean;
 }
 

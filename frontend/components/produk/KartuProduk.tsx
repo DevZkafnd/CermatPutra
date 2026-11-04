@@ -44,13 +44,14 @@ export default function KartuProduk({ produk, aksiSekunder = 'whatsapp' }: Kartu
     <div
       role="link"
       tabIndex={0}
-      onClick={() => router.push(`/produk/${produk.slug}`)}
-      onKeyDown={(event) => {
-        if (event.key === 'Enter' || event.key === ' ') {
-          event.preventDefault();
-          router.push(`/produk/${produk.slug}`);
-        }
-      }}
+      // UBAH DARI produk.slug JADI produk.id
+    onClick={() => router.push(`/produk/${produk.id}`)}
+    onKeyDown={(event) => {
+      if (event.key === 'Enter' || event.key === ' ') {
+        event.preventDefault();
+        router.push(`/produk/${produk.id}`);
+      }
+    }}
       className="group cursor-pointer overflow-hidden rounded-2xl border border-gray-200 bg-white shadow-sm transition duration-300 hover:-translate-y-1 hover:shadow-xl focus:outline-none focus-visible:ring-4 focus-visible:ring-primary-100"
       aria-label={`Buka detail ${produk.nama}`}
     >

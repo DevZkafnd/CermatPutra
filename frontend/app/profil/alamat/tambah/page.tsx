@@ -7,18 +7,35 @@ import Input from '@/components/common/Input';
 import Loading from '@/components/common/Loading';
 import Alert from '@/components/common/Alert';
 import { MapModal } from '@/components/map/MapModal';
-import { addDummyAlamat, getDummyProfil } from '@/lib/data/dummyData';
+import apiClient from '@/lib/api';
 import { AlamatPengguna } from '@/types/pengguna.types';
+
+type BiteshipArea = {
+  id: string;
+  name: string;
+  administrative_division_level_1_name?: string;
+  administrative_division_level_2_name?: string;
+  administrative_division_level_3_name?: string;
+  postal_code?: string;
+};
+
+type AlamatFormData = Omit<AlamatPengguna, 'id' | 'is_utama'> & {
+  biteship_area_id?: string | null;
+};
 
 export default function HalamanTambahAlamat() {
   const router = useRouter();
-  const { token } = useAuth();
+  // Tarik data pengguna asli dari AuthContext buat ngisi form otomatis
+  const { token, pengguna } = useAuth();
   const [loading, setLoading] = useState(true);
   const [isSaving, setIsSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [showMapModal, setShowMapModal] = useState(false);
+  const [biteshipAreas, setBiteshipAreas] = useState<BiteshipArea[]>([]);
+  const [loadingBiteshipAreas, setLoadingBiteshipAreas] = useState(false);
+  const [biteshipAreaError, setBiteshipAreaError] = useState<string | null>(null);
 
-  const [formData, setFormData] = useState<Omit<AlamatPengguna, 'id' | 'is_utama'>>({
+  const [formData, setFormData] = useState<AlamatFormData>({
     label: 'Rumah',
     nama_penerima: '',
     nomor_telepon: '',
@@ -29,6 +46,7 @@ export default function HalamanTambahAlamat() {
     kelurahan: '',
     kode_pos: '',
     alamat_lengkap: '',
+    biteship_area_id: '',
     latitude: '',
     longitude: '',
   });
@@ -39,16 +57,78 @@ export default function HalamanTambahAlamat() {
       return;
     }
 
-    // Pre-fill dengan data profil
-    const profil = getDummyProfil();
-    setFormData((prev) => ({
-      ...prev,
-      nama_penerima: profil.nama,
-      nomor_telepon: profil.nomor_telepon,
-      email: profil.email,
-    }));
+    if (pengguna) {
+      // Pre-fill dengan data dari API
+      setFormData((prev) => ({
+        ...prev,
+        nama_penerima: pengguna.nama || '',
+        nomor_telepon: pengguna.nomor_telepon || '',
+        email: pengguna.email || '',
+      }));
+    }
+
     setLoading(false);
-  }, [token, router]);
+  }, [token, pengguna, router]);
+
+  // Autocomplete Biteship memakai input Kecamatan yang sudah ada. Jadi pengguna
+  // cukup memilih area saat membuat alamat; tidak perlu mengetik ulang di checkout.
+  useEffect(() => {
+    const query = (formData.kecamatan || '').trim();
+    if (!token || query.length < 3 || formData.biteship_area_id) {
+      setBiteshipAreas([]);
+      setLoadingBiteshipAreas(false);
+      setBiteshipAreaError(null);
+      return;
+    }
+
+    let cancelled = false;
+    const timeoutId = window.setTimeout(async () => {
+      setLoadingBiteshipAreas(true);
+      setBiteshipAreaError(null);
+      try {
+        const response = await apiClient.get('/alamat/biteship-areas', { params: { search: query } });
+        const payload = response.data?.data;
+        const areas = Array.isArray(payload?.areas)
+          ? payload.areas
+          : Array.isArray(payload?.data?.areas)
+            ? payload.data.areas
+            : Array.isArray(payload)
+              ? payload
+              : [];
+        if (cancelled) return;
+        const validAreas = areas.filter((area: any) => typeof area?.id === 'string' && typeof area?.name === 'string');
+        setBiteshipAreas(validAreas);
+        if (validAreas.length === 0) {
+          setBiteshipAreaError('Area Biteship tidak ditemukan. Coba nama kecamatan yang lebih spesifik.');
+        }
+      } catch (err: any) {
+        if (!cancelled) {
+          setBiteshipAreas([]);
+          setBiteshipAreaError(err.response?.data?.message || 'Gagal mencari area Biteship. Coba lagi.');
+        }
+      } finally {
+        if (!cancelled) setLoadingBiteshipAreas(false);
+      }
+    }, 350);
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timeoutId);
+    };
+  }, [token, formData.kecamatan, formData.biteship_area_id]);
+
+  const handleSelectBiteshipArea = (area: BiteshipArea) => {
+    setFormData((previous) => ({
+      ...previous,
+      biteship_area_id: area.id,
+      kecamatan: area.administrative_division_level_3_name || area.name,
+      kota: area.administrative_division_level_2_name || previous.kota,
+      provinsi: area.administrative_division_level_1_name || previous.provinsi,
+      kode_pos: area.postal_code || previous.kode_pos,
+    }));
+    setBiteshipAreas([]);
+    setBiteshipAreaError(null);
+  };
 
   if (loading) {
     return (
@@ -64,7 +144,7 @@ export default function HalamanTambahAlamat() {
     e.preventDefault();
     setError(null);
 
-    // Validasi
+    // Validasi dasar
     if (!formData.nama_penerima.trim()) {
       setError('Nama penerima wajib diisi');
       return;
@@ -81,6 +161,10 @@ export default function HalamanTambahAlamat() {
       setError('Provinsi, Kota, dan Kecamatan wajib diisi');
       return;
     }
+    if (!formData.biteship_area_id?.trim()) {
+      setError('Pilih area Biteship dari hasil pencarian Kecamatan agar ongkir dapat dihitung otomatis.');
+      return;
+    }
     if (!formData.kode_pos.trim() || !/^\d+$/.test(formData.kode_pos.trim())) {
       setError('Kode pos wajib diisi dan harus berupa angka');
       return;
@@ -92,11 +176,14 @@ export default function HalamanTambahAlamat() {
 
     setIsSaving(true);
     try {
-      await new Promise((resolve) => setTimeout(resolve, 500));
-      addDummyAlamat(formData);
+      // Tembak API buat nambah alamat (Sesuaikan rutenya sama backend lu)
+      await apiClient.post('/alamat', formData);
+
       router.push('/profil/alamat');
     } catch (err: any) {
-      setError(err?.message || 'Gagal menyimpan alamat');
+      console.error('Gagal menyimpan alamat:', err);
+      setError(err.response?.data?.message || 'Gagal menyimpan alamat ke server');
+    } finally {
       setIsSaving(false);
     }
   };
@@ -199,12 +286,43 @@ export default function HalamanTambahAlamat() {
                   onChange={(e) => setFormData((prev) => ({ ...prev, kota: e.target.value }))}
                   required
                 />
-                <Input
-                  label="Kecamatan"
-                  value={formData.kecamatan}
-                  onChange={(e) => setFormData((prev) => ({ ...prev, kecamatan: e.target.value }))}
-                  required
-                />
+                <div>
+                  <Input
+                    label="Kecamatan / Area Pengiriman"
+                    value={formData.kecamatan}
+                    onChange={(e) => setFormData((prev) => ({
+                      ...prev,
+                      kecamatan: e.target.value,
+                      biteship_area_id: '',
+                    }))}
+                    placeholder="Ketik minimal 3 karakter, lalu pilih hasil Biteship"
+                    required
+                  />
+                  {formData.biteship_area_id ? (
+                    <p className="mt-2 rounded-lg border border-green-200 bg-green-50 px-3 py-2 text-xs text-green-700">
+                      Area pengiriman terpilih dan akan disimpan bersama alamat ini.
+                    </p>
+                  ) : null}
+                  {loadingBiteshipAreas ? <p className="mt-2 text-xs text-gray-500">Mencari area Biteship...</p> : null}
+                  {biteshipAreaError ? <p className="mt-2 text-xs text-red-600">{biteshipAreaError}</p> : null}
+                  {biteshipAreas.length > 0 ? (
+                    <div className="mt-2 max-h-56 overflow-y-auto rounded-xl border border-gray-200 bg-white">
+                      {biteshipAreas.map((area) => (
+                        <button
+                          key={area.id}
+                          type="button"
+                          onClick={() => handleSelectBiteshipArea(area)}
+                          className="block w-full border-b border-gray-100 px-3 py-3 text-left last:border-b-0 hover:bg-gray-50"
+                        >
+                          <span className="block text-sm font-semibold text-gray-800">{area.name}</span>
+                          <span className="mt-1 block text-xs text-gray-500">
+                            {[area.administrative_division_level_3_name, area.administrative_division_level_2_name, area.administrative_division_level_1_name, area.postal_code].filter(Boolean).join(', ')}
+                          </span>
+                        </button>
+                      ))}
+                    </div>
+                  ) : null}
+                </div>
                 <Input
                   label="Kelurahan (Opsional)"
                   value={formData.kelurahan || ''}
@@ -256,7 +374,7 @@ export default function HalamanTambahAlamat() {
                     <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M17.657 16.657L13.414 20.9a1.998 1.998 0 01-2.827 0l-4.244-4.243a8 8 0 1111.314 0z" />
                     <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 11a3 3 0 11-6 0 3 3 0 016 0z" />
                   </svg>
-                  Pilih Lokasi di Peta
+                   Tentukan Titik Lokasi di Peta
                 </>
               )}
             </button>

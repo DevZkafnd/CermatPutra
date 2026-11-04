@@ -7,7 +7,6 @@ import Image from 'next/image';
 import { useAuth } from '@/context/AuthContext';
 import Loading from '@/components/common/Loading';
 import Alert from '@/components/common/Alert';
-import { getDummyProfil, saveDummyProfil } from '@/lib/data/dummyData';
 import { ProfilPenggunaLocal, JenisKelamin } from '@/types/pengguna.types';
 import { maskPhone, maskEmail } from '@/lib/utils/maskData';
 import EditNameModal from '@/components/profil/EditNameModal';
@@ -17,13 +16,15 @@ import EmailOTPModal from '@/components/profil/EmailOTPModal';
 
 export default function HalamanProfil() {
   const router = useRouter();
-  const { token, logout } = useAuth();
+  // KUNCI UTAMA: Tarik data 'pengguna' asli dari AuthContext
+  const { token, pengguna, logout } = useAuth();
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
   const [profil, setProfil] = useState<ProfilPenggunaLocal | null>(null);
-  
+
   // Modal states
   const [showEditName, setShowEditName] = useState(false);
   const [showGenderSelector, setShowGenderSelector] = useState(false);
@@ -36,14 +37,20 @@ export default function HalamanProfil() {
       return;
     }
 
-    setLoading(true);
-    setError(null);
-    setSuccess(null);
+    if (pengguna) {
+      // Mapping data pengguna asli dari API ke state profil lokal UI
+      setProfil({
+        nama: pengguna.nama || '',
+        email: pengguna.email || '',
+        nomor_telepon: pengguna.nomor_telepon || '',
+        // Asumsi API temen lu mungkin ngirim field ini, kalau ngga ada bakal null
+        jenis_kelamin: (pengguna as any).jenis_kelamin || null,
+        foto_data_url: (pengguna as any).foto_url || null,
+      });
+    }
 
-    const savedProfil = getDummyProfil();
-    setProfil(savedProfil);
     setLoading(false);
-  }, [token]);
+  }, [token, pengguna]);
 
   if (!token) {
     return (
@@ -96,45 +103,62 @@ export default function HalamanProfil() {
         reader.readAsDataURL(file);
       });
 
-      const nextProfil: ProfilPenggunaLocal = { ...profil, foto_data_url: dataUrl };
-      saveDummyProfil(nextProfil);
-      setProfil(nextProfil);
+      // TODO: Di production, tembak API upload foto di sini
+      // await apiClient.post('/auth/profile/foto', formData);
+
+      setProfil({ ...profil, foto_data_url: dataUrl });
       setSuccess('Foto profil berhasil diperbarui');
     } catch (err: any) {
       setError(err?.message || 'Gagal mengupload foto');
     }
   };
 
-  const handleSaveName = (newName: string) => {
-    const nextProfil: ProfilPenggunaLocal = { ...profil, nama: newName };
-    saveDummyProfil(nextProfil);
-    setProfil(nextProfil);
-    setSuccess('Nama berhasil diperbarui');
+  const handleSaveName = async (newName: string) => {
+    try {
+      // TODO: Di production, tembak API update profil di sini
+      // await apiClient.put('/auth/profile', { nama: newName });
+
+      setProfil({ ...profil, nama: newName });
+      setSuccess('Nama berhasil diperbarui');
+    } catch (err) {
+      setError('Gagal memperbarui nama ke server');
+    }
   };
 
-  const handleSaveGender = (gender: JenisKelamin) => {
-    const nextProfil: ProfilPenggunaLocal = { ...profil, jenis_kelamin: gender };
-    saveDummyProfil(nextProfil);
-    setProfil(nextProfil);
-    setSuccess('Jenis kelamin berhasil diperbarui');
+  const handleSaveGender = async (gender: JenisKelamin) => {
+    try {
+      // TODO: Di production, tembak API update profil di sini
+      // await apiClient.put('/auth/profile', { jenis_kelamin: gender });
+
+      setProfil({ ...profil, jenis_kelamin: gender });
+      setSuccess('Jenis kelamin berhasil diperbarui');
+    } catch (err) {
+      setError('Gagal memperbarui jenis kelamin ke server');
+    }
   };
 
-  const handlePhoneVerified = (newPhone: string) => {
-    const nextProfil: ProfilPenggunaLocal = { ...profil, nomor_telepon: newPhone };
-    saveDummyProfil(nextProfil);
-    setProfil(nextProfil);
-    setSuccess('Nomor telepon berhasil diperbarui');
+  const handlePhoneVerified = async (newPhone: string) => {
+    try {
+      // TODO: Di production, nembak API verifikasi OTP telepon
+      setProfil({ ...profil, nomor_telepon: newPhone });
+      setSuccess('Nomor telepon berhasil diperbarui');
+    } catch (err) {
+      setError('Gagal memverifikasi nomor telepon');
+    }
   };
 
-  const handleEmailVerified = (newEmail: string, subscribeNewsletter: boolean) => {
-    const nextProfil: ProfilPenggunaLocal = { ...profil, email: newEmail };
-    saveDummyProfil(nextProfil);
-    setProfil(nextProfil);
-    
-    if (subscribeNewsletter) {
-      setSuccess('Email berhasil diperbarui dan Anda telah berlangganan newsletter');
-    } else {
-      setSuccess('Email berhasil diperbarui');
+  const handleEmailVerified = async (newEmail: string, subscribeNewsletter: boolean) => {
+    try {
+      // TODO: Di production, nembak API verifikasi OTP email
+      setProfil({ ...profil, email: newEmail });
+
+      if (subscribeNewsletter) {
+        setSuccess('Email berhasil diperbarui dan Anda telah berlangganan newsletter');
+      } else {
+        setSuccess('Email berhasil diperbarui');
+      }
+    } catch (err) {
+      setError('Gagal memverifikasi email');
     }
   };
 
@@ -182,7 +206,7 @@ export default function HalamanProfil() {
               <Image src={fotoPreview} alt="Foto profil" fill className="object-cover" />
             ) : (
               <div className="flex h-full w-full items-center justify-center text-3xl font-black text-primary-600">
-                {profil.nama.charAt(0).toUpperCase()}
+                {profil.nama ? profil.nama.charAt(0).toUpperCase() : 'U'}
               </div>
             )}
           </div>
@@ -268,7 +292,7 @@ export default function HalamanProfil() {
             <div className="min-w-0 flex-1">
               <p className="text-sm font-medium text-gray-600">Email</p>
               <p className="mt-1 truncate text-base font-bold text-neutral-900">
-                {maskEmail(profil.email)}
+                {profil.email ? maskEmail(profil.email) : 'Belum diatur'}
               </p>
             </div>
             <svg className="ml-3 h-5 w-5 flex-shrink-0 text-gray-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">

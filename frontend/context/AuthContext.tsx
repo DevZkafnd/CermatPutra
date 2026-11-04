@@ -1,8 +1,8 @@
 'use client';
 
 import { createContext, useContext, useState, useEffect, ReactNode } from 'react';
-import { dummyPengguna } from '@/lib/data/dummyData';
-import { Pengguna, LoginData, RegisterData } from '@/types/pengguna.types';
+import { Pengguna, LoginData, RegisterData, AuthResponse } from '@/types/pengguna.types';
+import apiClient from '@/lib/api';
 
 interface AuthContextType {
   pengguna: Pengguna | null;
@@ -15,20 +15,11 @@ interface AuthContextType {
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
-const DUMMY_ACCOUNTS = [
-  { email: 'demo@tokoelektronik.com', kata_sandi: 'demo123' },
-  { email: 'user@example.com', kata_sandi: 'user123' },
-];
-
-// Helper function to clear cart state after successful login
 function clearGuestCart() {
   try {
-    // Clear localStorage cart data if exists
     localStorage.removeItem('guestCart');
     localStorage.removeItem('cart');
     localStorage.removeItem('keranjang');
-    
-    // Dispatch custom event to notify KeranjangContext
     window.dispatchEvent(new Event('cart-cleared-after-login'));
   } catch (error) {
     console.error('Error clearing guest cart:', error);
@@ -40,60 +31,68 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [token, setToken] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
 
-  useEffect(() => {
-    const storedToken = localStorage.getItem('token');
-    const storedPengguna = localStorage.getItem('pengguna');
-    
-    if (storedToken && storedPengguna) {
-      setToken(storedToken);
-      setPengguna(JSON.parse(storedPengguna));
+  // Fungsi buat nge-fetch profile asli dari backend pake token yang kesimpen
+  const fetchProfile = async (currentToken: string) => {
+    try {
+      // Pastiin interceptor Axios udah masukin Bearer Token
+      const res = await apiClient.get('/auth/profile');
+      if (res.data && res.data.data) {
+        setPengguna(res.data.data);
+        localStorage.setItem('pengguna', JSON.stringify(res.data.data));
+      }
+    } catch (err) {
+      console.error('Gagal narik profile, token mungkin expired:', err);
+      logout(); // Kalo gagal, bersihin sesi
     }
-    setLoading(false);
+  };
+
+  useEffect(() => {
+    const initAuth = async () => {
+      const storedToken = localStorage.getItem('token');
+
+      if (storedToken) {
+        setToken(storedToken);
+        // Validasi token dengan narik profile terbaru dari DB
+        await fetchProfile(storedToken);
+      }
+      setLoading(false);
+    };
+
+    initAuth();
   }, []);
 
   const login = async (data: LoginData) => {
-    // Simulasi API call dengan delay
-    await new Promise(resolve => setTimeout(resolve, 1000));
+    try {
+      // Nembak API aslinya
+      const response = await apiClient.post<AuthResponse>('/auth/login', data);
 
-    const isValid = DUMMY_ACCOUNTS.some(
-      (account) =>
-        account.email.toLowerCase() === data.email.toLowerCase() &&
-        account.kata_sandi === data.kata_sandi
-    );
+      const newToken = response.data.data.token;
+      const user = response.data.data.pengguna;
 
-    if (!isValid) {
-      throw new Error('Email atau password salah. Gunakan demo@tokoelektronik.com / demo123');
+      setToken(newToken);
+      setPengguna(user);
+
+      localStorage.setItem('token', newToken);
+      localStorage.setItem('pengguna', JSON.stringify(user));
+
+      clearGuestCart();
+    } catch (err: any) {
+      // Lemparkan pesan error asli dari backend (misal: "Password salah")
+      throw new Error(err.response?.data?.message || 'Gagal login, periksa kembali email dan kata sandi Anda.');
     }
-
-    const newToken = 'dummy-token-' + Date.now();
-    setToken(newToken);
-    setPengguna(dummyPengguna);
-    localStorage.setItem('token', newToken);
-    localStorage.setItem('pengguna', JSON.stringify(dummyPengguna));
-    
-    // Clear guest cart immediately after successful login
-    clearGuestCart();
   };
 
   const register = async (data: RegisterData) => {
-    // Simulasi API call dengan delay
-    await new Promise(resolve => setTimeout(resolve, 1000));
-    
-    const newToken = 'dummy-token-' + Date.now();
-    const newPengguna: Pengguna = {
-      id: Date.now().toString(),
-      nama: data.nama,
-      email: data.email,
-      nomor_telepon: data.nomor_telepon,
-      role: 'PELANGGAN'
-    };
-    setToken(newToken);
-    setPengguna(newPengguna);
-    localStorage.setItem('token', newToken);
-    localStorage.setItem('pengguna', JSON.stringify(newPengguna));
-    
-    // Clear guest cart immediately after successful registration
-    clearGuestCart();
+    try {
+      // Register dulu ke API
+      await apiClient.post('/auth/register', data);
+
+      // Kalo sukses, otomatisin login biar user nggak usah ngetik ulang
+      await login({ email: data.email, kata_sandi: data.kata_sandi });
+
+    } catch (err: any) {
+      throw new Error(err.response?.data?.message || 'Registrasi gagal, email mungkin sudah digunakan.');
+    }
   };
 
   const logout = () => {
@@ -101,6 +100,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setPengguna(null);
     localStorage.removeItem('token');
     localStorage.removeItem('pengguna');
+    // Opsional: Redirect ke home setelah logout
+    if (typeof window !== 'undefined') {
+       window.location.href = '/';
+    }
   };
 
   return (

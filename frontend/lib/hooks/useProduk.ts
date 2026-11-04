@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react';
-import { dummyProduk, dummyProdukDetail } from '@/lib/data/dummyData';
 import { Produk, ProdukDetail } from '@/types/produk.types';
+import apiClient from '@/lib/api';
 
 export function useProduk(filters?: {
   halaman?: number;
@@ -18,51 +18,33 @@ export function useProduk(filters?: {
     const fetchProduk = async () => {
       try {
         setLoading(true);
-        // Simulasi delay
-        await new Promise(resolve => setTimeout(resolve, 500));
-        
-        let filteredProduk = [...dummyProduk];
-        
-        // Filter kategori
-        if (filters?.kategori) {
-          filteredProduk = filteredProduk.filter(
-            p => p.kategori.slug === filters.kategori
-          );
-        }
-
-        if (filters?.subkategori) {
-          const subLower = filters.subkategori.toLowerCase();
-          filteredProduk = filteredProduk.filter(
-            p => (p.subkategori || '').toLowerCase() === subLower
-          );
-        }
-        
-        // Filter pencarian
-        if (filters?.cari) {
-          const searchLower = filters.cari.toLowerCase();
-          filteredProduk = filteredProduk.filter(
-            p => p.nama.toLowerCase().includes(searchLower) ||
-                 p.deskripsi.toLowerCase().includes(searchLower)
-          );
-        }
-        
-        // Pagination
-        const halaman = filters?.halaman || 1;
-        const batas = filters?.batas || 20;
-        const startIndex = (halaman - 1) * batas;
-        const endIndex = startIndex + batas;
-        const paginatedProduk = filteredProduk.slice(startIndex, endIndex);
-        
-        setProduk(paginatedProduk);
-        setPagination({
-          total: filteredProduk.length,
-          halaman: halaman,
-          batas: batas,
-          total_halaman: Math.ceil(filteredProduk.length / batas)
-        });
         setError(null);
+
+        const params = new URLSearchParams();
+        if (filters?.halaman) params.append('page', filters.halaman.toString());
+        if (filters?.batas) params.append('limit', filters.batas.toString());
+        if (filters?.kategori) params.append('kategori', filters.kategori);
+        if (filters?.subkategori) params.append('subkategori', filters.subkategori);
+        if (filters?.cari) params.append('search', filters.cari);
+
+        const response = await apiClient.get(`/produk?${params.toString()}`);
+
+        // Ambil array dari .data.data sesuai output API backend lu
+        const responseData = response.data?.data;
+        setProduk(responseData?.data || []);
+
+        if (responseData?.meta) {
+           setPagination(responseData.meta);
+        } else {
+           setPagination({
+              halaman: filters?.halaman || 1,
+              batas: filters?.batas || 20,
+              total_halaman: 1
+           });
+        }
       } catch (err: any) {
-        setError(err.message || 'Gagal memuat produk');
+        console.error('Error fetching products:', err);
+        setError(err.response?.data?.message || err.message || 'Gagal memuat produk dari server');
         setProduk([]);
       } finally {
         setLoading(false);
@@ -82,37 +64,25 @@ export function useProdukDetail(slug: string | string[] | undefined) {
 
   useEffect(() => {
     const fetchProdukDetail = async () => {
+      if (!slug) return;
+
       try {
         setLoading(true);
-        // Simulasi delay
-        await new Promise(resolve => setTimeout(resolve, 500));
-        
-        if (typeof slug !== 'string') {
-          throw new Error('Produk tidak ditemukan');
-        }
-        
-        const foundProduk = dummyProduk.find(p => p.slug === slug);
-        if (!foundProduk) {
-          throw new Error('Produk tidak ditemukan');
-        }
-        
-        const detail = dummyProdukDetail[foundProduk.id] || {
-          ...foundProduk,
-          ulasan: []
-        };
-        
-        setProduk(detail);
         setError(null);
+
+        const response = await apiClient.get(`/produk/${slug}`);
+        // Detail biasanya cuma butuh 1 lapis data, nggak pake meta pagination
+        setProduk(response.data?.data || null);
       } catch (err: any) {
-        setError(err.message || 'Gagal memuat produk');
+        console.error('Error fetching product detail:', err);
+        setError(err.response?.data?.message || err.message || 'Produk tidak ditemukan');
+        setProduk(null);
       } finally {
         setLoading(false);
       }
     };
 
-    if (slug) {
-      fetchProdukDetail();
-    }
+    fetchProdukDetail();
   }, [slug]);
 
   return { produk, loading, error };

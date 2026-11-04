@@ -18,13 +18,13 @@ const apiClient: AxiosInstance = axios.create({
 // Request interceptor untuk menambahkan token
 apiClient.interceptors.request.use(
   (config) => {
-    // Ambil token dari localStorage jika ada
+    // Cek token langsung ke localStorage
     const token = typeof window !== 'undefined' ? localStorage.getItem('token') : null;
-    
+
     if (token) {
       config.headers.Authorization = `Bearer ${token}`;
     }
-    
+
     return config;
   },
   (error) => {
@@ -38,14 +38,26 @@ apiClient.interceptors.response.use(
     return response;
   },
   (error: AxiosError) => {
-    if (error.response?.status === 401) {
-      // Token expired atau invalid, redirect ke login
+    if (error.response?.status === 401 || error.response?.status === 403) {
       if (typeof window !== 'undefined') {
         localStorage.removeItem('token');
-        window.location.href = '/auth/login';
+        localStorage.removeItem('pengguna');
+
+        const currentPath = window.location.pathname;
+
+        // Redirect khusus jika terjadi di area admin
+        if (currentPath.startsWith('/admin') && !currentPath.startsWith('/admin/login')) {
+          window.location.href = '/admin/login?expired=true';
+        } else if (
+          !currentPath.startsWith('/admin') &&
+          !currentPath.startsWith('/login') &&
+          !currentPath.startsWith('/register')
+        ) {
+          window.location.href = '/login';
+        }
       }
     }
-    
+
     return Promise.reject(error);
   }
 );

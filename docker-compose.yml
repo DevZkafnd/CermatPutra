@@ -47,6 +47,7 @@ services:
       GUDANG_LAT: ${GUDANG_LAT}
       GUDANG_LNG: ${GUDANG_LNG}
       BITESHIP_API_KEY: ${BITESHIP_API_KEY}
+      BITESHIP_ORIGIN_AREA_ID: ${BITESHIP_ORIGIN_AREA_ID}
     depends_on:
       db:
         condition: service_healthy
@@ -69,6 +70,7 @@ services:
       - "3000:3000"
     environment:
       NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL}
+      NEXT_PUBLIC_BITESHIP_ORIGIN_AREA_ID: ${BITESHIP_ORIGIN_AREA_ID}
     depends_on:
       - backend
     networks:

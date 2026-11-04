@@ -9,21 +9,35 @@ import Link from 'next/link';
 import Button from '@/components/common/Button';
 import Image from 'next/image';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { dummyProduk } from '@/lib/data/dummyData';
 import { formatRupiah } from '@/lib/utils/formatRupiah';
 import { useWishlist } from '@/context/WishlistContext';
+import { useProduk } from '@/lib/hooks/useProduk';
+import { KeranjangItem } from '@/types/pesanan.types';
 
 export default function HalamanKeranjang() {
   const { keranjang, loading, removeFromCart, updateJumlah, addToCart } = useKeranjang();
   const { isWishlisted, toggleWishlist } = useWishlist();
+
+  // PANGGIL PRODUK ASLI DARI API BUAT REKOMENDASI
+  const { produk: saranProduk } = useProduk({ batas: 12 });
+
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [confirmRemoveId, setConfirmRemoveId] = useState<string | null>(null);
+  const [modalVariasiItem, setModalVariasiItem] = useState<KeranjangItem | null>(null);
   const selectAllRef = useRef<HTMLInputElement | null>(null);
   const STORAGE_KEY = 'cermat-putra-cart-selected';
 
+  // Helper membaca stok produk dengan aman
+  const getStok = (produk: any): number => {
+    return typeof produk?.stok === 'number' ? produk.stok : (produk?.stok_tersedia ?? 99);
+  };
+
   useEffect(() => {
     if (!keranjang) return;
-    const allIds = keranjang.item.map((item) => item.id);
+    const allIds = keranjang.item
+      .filter((item) => getStok(item.produk) >= item.jumlah && getStok(item.produk) > 0)
+      .map((item) => item.id);
+
     const saved = window.localStorage.getItem(STORAGE_KEY);
     if (!saved) {
       setSelectedIds(new Set(allIds));
@@ -49,23 +63,18 @@ export default function HalamanKeranjang() {
     window.localStorage.setItem(STORAGE_KEY, JSON.stringify(Array.from(selectedIds)));
   }, [keranjang, selectedIds]);
 
+  // LOGIC REKOMENDASI PAKE DATA API ASLI
   const rekomendasiProduk = useMemo(() => {
-    if (!keranjang || keranjang.item.length === 0) return [];
+    if (!keranjang || keranjang.item.length === 0 || !saranProduk) return [];
 
-    const kategoriSlug = new Set(
-      keranjang.item
-        .map((item) => dummyProduk.find((produk) => produk.id === item.id)?.kategori.slug)
-        .filter((slug): slug is string => Boolean(slug))
-    );
+    // Jangan tampilin produk yang udah ada di dalem keranjang
     const produkDalamKeranjang = new Set(keranjang.item.map((item) => item.id));
+    return saranProduk.filter((produk) => !produkDalamKeranjang.has(produk.id)).slice(0, 8);
+  }, [keranjang, saranProduk]);
 
-    const sejenis = dummyProduk.filter(
-      (produk) => !produkDalamKeranjang.has(produk.id) && kategoriSlug.has(produk.kategori.slug)
-    );
-
-    const lainnya = dummyProduk.filter((produk) => !produkDalamKeranjang.has(produk.id) && !kategoriSlug.has(produk.kategori.slug));
-
-    return [...sejenis, ...lainnya].slice(0, 8);
+  const validCartItems = useMemo(() => {
+    if (!keranjang) return [];
+    return keranjang.item.filter((item) => getStok(item.produk) >= item.jumlah && getStok(item.produk) > 0);
   }, [keranjang]);
 
   const selectedItems = useMemo(() => {
@@ -77,8 +86,8 @@ export default function HalamanKeranjang() {
     return selectedItems.reduce((acc, item) => acc + item.produk.harga * item.jumlah, 0);
   }, [selectedItems]);
 
-  const allSelected = keranjang ? keranjang.item.length > 0 && selectedIds.size === keranjang.item.length : false;
-  const someSelected = keranjang ? selectedIds.size > 0 && selectedIds.size < keranjang.item.length : false;
+  const allSelected = validCartItems.length > 0 && selectedIds.size === validCartItems.length;
+  const someSelected = selectedIds.size > 0 && selectedIds.size < validCartItems.length;
 
   useEffect(() => {
     if (!selectAllRef.current) return;
@@ -140,6 +149,63 @@ export default function HalamanKeranjang() {
         </div>
       ) : null}
 
+      {/* MODAL UBAH VARIASI */}
+      {modalVariasiItem ? (
+        <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/50 backdrop-blur-sm p-0 sm:p-4">
+          <div className="w-full max-w-md rounded-t-2xl sm:rounded-2xl bg-white p-6 shadow-2xl relative">
+            <button
+              type="button"
+              onClick={() => setModalVariasiItem(null)}
+              className="absolute top-4 right-4 text-gray-400 hover:text-gray-600 text-lg font-bold"
+            >
+              ✕
+            </button>
+            <div className="flex gap-4 items-start border-b pb-4">
+              <div className="relative h-20 w-20 flex-shrink-0 rounded-xl bg-gray-100 overflow-hidden">
+                {modalVariasiItem.produk.gambar_url ? (
+                  <Image src={modalVariasiItem.produk.gambar_url} alt={modalVariasiItem.produk.nama} fill className="object-cover" />
+                ) : null}
+              </div>
+              <div>
+                <p className="text-lg font-black text-red-600">{formatRupiah(modalVariasiItem.produk.harga)}</p>
+                <p className="text-sm font-medium text-gray-500 mt-1">Stok: {getStok(modalVariasiItem.produk)}</p>
+              </div>
+            </div>
+
+            <div className="py-6">
+              {(modalVariasiItem.produk as any).variasi && (modalVariasiItem.produk as any).variasi.length > 0 ? (
+                <div className="space-y-3">
+                  <p className="text-sm font-bold text-gray-700">Pilih Variasi:</p>
+                  <div className="flex flex-wrap gap-2">
+                    {(modalVariasiItem.produk as any).variasi.map((v: any) => (
+                      <button
+                        key={v.id}
+                        type="button"
+                        className="rounded-lg border border-gray-300 px-3 py-1.5 text-xs font-semibold hover:border-red-500"
+                      >
+                        {v.nama}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              ) : (
+                <p className="text-sm text-gray-600 font-medium">
+                  Produk ini tidak memiliki pilihan variasi tambahan.
+                </p>
+              )}
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setModalVariasiItem(null)}
+              className="w-full rounded-xl bg-red-600 py-3 text-sm font-bold text-white hover:bg-red-700 transition"
+            >
+              Konfirmasi
+            </button>
+          </div>
+        </div>
+      ) : null}
+
       {keranjang.item.length === 0 ? (
         <div className="text-center py-12">
           <svg className="w-24 h-24 text-gray-300 mx-auto mb-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -152,7 +218,6 @@ export default function HalamanKeranjang() {
         </div>
       ) : (
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
-          {/* Add padding bottom on mobile to prevent content hiding behind fixed summary */}
           <div className="lg:col-span-2 pb-48 lg:pb-0">
             <div className="mb-4 rounded-2xl border border-gray-200 bg-white px-4 py-3 shadow-sm">
               <label className="flex items-center gap-3 text-sm font-bold text-neutral-900">
@@ -160,15 +225,16 @@ export default function HalamanKeranjang() {
                   ref={selectAllRef}
                   type="checkbox"
                   checked={allSelected}
+                  disabled={validCartItems.length === 0}
                   onChange={(event) => {
                     const checked = event.target.checked;
                     if (checked) {
-                      setSelectedIds(new Set(keranjang.item.map((item) => item.id)));
+                      setSelectedIds(new Set(validCartItems.map((item) => item.id)));
                     } else {
                       setSelectedIds(new Set());
                     }
                   }}
-                  className="h-5 w-5 accent-primary-600"
+                  className="h-5 w-5 accent-primary-600 disabled:opacity-40 disabled:cursor-not-allowed"
                   aria-label="Pilih semua produk"
                 />
                 Pilih Semua
@@ -182,85 +248,99 @@ export default function HalamanKeranjang() {
                 <div className="col-span-3 text-center">Jumlah</div>
               </div>
               <div className="divide-y divide-gray-100">
-                {keranjang.item.map((item) => (
-                  <div key={item.id} className="grid grid-cols-12 items-center gap-4 px-5 py-4">
-                    <div className="col-span-7 flex items-center gap-4">
-                      <input
-                        type="checkbox"
-                        checked={selectedIds.has(item.id)}
-                        onChange={(event) => {
-                          const checked = event.target.checked;
-                          setSelectedIds((current) => {
-                            const next = new Set(current);
-                            if (checked) next.add(item.id);
-                            else next.delete(item.id);
-                            return next;
-                          });
-                        }}
-                        className="h-5 w-5 accent-primary-600"
-                        aria-label={`Pilih ${item.produk.nama}`}
-                      />
-                      <div className="relative h-16 w-16 overflow-hidden rounded-xl bg-gray-100">
-                        {item.produk.gambar_url ? (
-                          <Image src={item.produk.gambar_url} alt={item.produk.nama} fill className="object-cover" />
-                        ) : null}
+                {keranjang.item.map((item) => {
+                  const stok = getStok(item.produk);
+                  const isInvalid = stok < item.jumlah || stok <= 0;
+                  return (
+                    <div key={item.id} className="grid grid-cols-12 items-center gap-4 px-5 py-4">
+                      <div className="col-span-7 flex items-center gap-4">
+                        <input
+                          type="checkbox"
+                          disabled={isInvalid}
+                          checked={selectedIds.has(item.id) && !isInvalid}
+                          onChange={(event) => {
+                            if (isInvalid) return;
+                            const checked = event.target.checked;
+                            setSelectedIds((current) => {
+                              const next = new Set(current);
+                              if (checked) next.add(item.id);
+                              else next.delete(item.id);
+                              return next;
+                            });
+                          }}
+                          className="h-5 w-5 accent-primary-600 disabled:opacity-40 disabled:cursor-not-allowed"
+                          aria-label={`Pilih ${item.produk.nama}`}
+                        />
+                        <div className="relative h-16 w-16 overflow-hidden rounded-xl bg-gray-100 flex-shrink-0">
+                          {item.produk.gambar_url ? (
+                            <Image src={item.produk.gambar_url} alt={item.produk.nama} fill className="object-cover" />
+                          ) : null}
+                        </div>
+                        <div className="min-w-0">
+                          <p className="line-clamp-2 text-sm font-semibold text-neutral-900">{item.produk.nama}</p>
+                          {isInvalid && (
+                            <p className="text-xs font-bold text-red-500 mt-0.5">Variasi yang dipilih tidak tersedia</p>
+                          )}
+                        </div>
                       </div>
-                      <div className="min-w-0">
-                        <p className="line-clamp-2 text-sm font-semibold text-neutral-900">{item.produk.nama}</p>
+                      <div className="col-span-2 text-right text-sm font-semibold text-neutral-800">
+                        {formatRupiah(item.produk.harga)}
                       </div>
-                    </div>
-                    <div className="col-span-2 text-right text-sm font-semibold text-neutral-800">
-                      {formatRupiah(item.produk.harga)}
-                    </div>
-                    <div className="col-span-3 flex justify-center">
-                      <div className="flex items-center gap-3">
-                        <div className="flex items-stretch overflow-hidden rounded-full border border-gray-300">
+                      <div className="col-span-3 flex justify-center">
+                        <div className="flex items-center gap-3">
+                          {isInvalid ? (
+                            <button
+                              type="button"
+                              onClick={() => setModalVariasiItem(item)}
+                              className="rounded-xl border border-red-500 px-3 py-1.5 text-xs font-bold text-red-500 hover:bg-red-50 transition"
+                            >
+                              Ubah Variasi
+                            </button>
+                          ) : (
+                            <div className="flex items-stretch overflow-hidden rounded-full border border-gray-300">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  if (item.jumlah <= 1) {
+                                    setConfirmRemoveId(item.id);
+                                    return;
+                                  }
+                                  updateJumlah(item.id, item.jumlah - 1);
+                                }}
+                                className="inline-flex h-11 w-11 items-center justify-center bg-gray-50 text-base font-black text-neutral-900 transition hover:bg-gray-100"
+                              >
+                                -
+                              </button>
+                              <input
+                                type="number"
+                                min={1}
+                                value={item.jumlah}
+                                onChange={(event) => updateJumlah(item.id, Number(event.target.value))}
+                                className="h-11 w-16 border-x border-gray-300 text-center text-sm font-black text-neutral-900 outline-none"
+                              />
+                              <button
+                                type="button"
+                                onClick={() => updateJumlah(item.id, item.jumlah + 1)}
+                                className="inline-flex h-11 w-11 items-center justify-center bg-gray-50 text-base font-black text-neutral-900 transition hover:bg-gray-100"
+                              >
+                                +
+                              </button>
+                            </div>
+                          )}
                           <button
                             type="button"
-                            onClick={() => {
-                              if (item.jumlah <= 1) {
-                                setConfirmRemoveId(item.id);
-                                return;
-                              }
-                              updateJumlah(item.id, item.jumlah - 1);
-                            }}
-                            className="inline-flex h-11 w-11 items-center justify-center bg-gray-50 text-base font-black text-neutral-900 transition hover:bg-gray-100"
-                            aria-label="Kurangi jumlah"
+                            onClick={() => removeFromCart(item.id)}
+                            className="inline-flex h-11 w-11 items-center justify-center rounded-full border border-gray-200 text-gray-700 transition hover:border-red-200 hover:text-red-600"
                           >
-                            -
-                          </button>
-                          <input
-                            type="number"
-                            min={1}
-                            value={item.jumlah}
-                            onChange={(event) => updateJumlah(item.id, Number(event.target.value))}
-                            aria-label={`Jumlah ${item.produk.nama}`}
-                            className="h-11 w-16 border-x border-gray-300 text-center text-sm font-black text-neutral-900 outline-none"
-                          />
-                          <button
-                            type="button"
-                            onClick={() => updateJumlah(item.id, item.jumlah + 1)}
-                            className="inline-flex h-11 w-11 items-center justify-center bg-gray-50 text-base font-black text-neutral-900 transition hover:bg-gray-100"
-                            aria-label="Tambah jumlah"
-                          >
-                            +
+                            <svg className="h-5 w-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 7h12M9 7V5a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2m-9 0 1 14h8l1-14" />
+                            </svg>
                           </button>
                         </div>
-                        <button
-                          type="button"
-                          onClick={() => removeFromCart(item.id)}
-                          className="inline-flex h-11 w-11 items-center justify-center rounded-full border border-gray-200 text-gray-700 transition hover:border-red-200 hover:text-red-600"
-                          aria-label="Hapus produk"
-                          title="Hapus"
-                        >
-                          <svg className="h-5 w-5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
-                            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 7h12M9 7V5a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2m-9 0 1 14h8l1-14" />
-                          </svg>
-                        </button>
                       </div>
                     </div>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             </div>
 
@@ -271,6 +351,7 @@ export default function HalamanKeranjang() {
                   item={item}
                   onRemove={removeFromCart}
                   onUpdateJumlah={updateJumlah}
+                  onOpenModalVariasi={(selectedItem) => setModalVariasiItem(selectedItem)}
                   checked={selectedIds.has(item.id)}
                   onToggleChecked={(checked) => {
                     setSelectedIds((current) => {
@@ -321,10 +402,8 @@ export default function HalamanKeranjang() {
                             type="button"
                             onClick={() => addToCart({ produk_id: produk.id, jumlah: 1 })}
                             className="inline-flex h-10 w-10 items-center justify-center rounded-full bg-neutral-900 text-white transition hover:bg-primary-600"
-                            aria-label="Tambah ke keranjang"
-                            title="Tambah ke keranjang"
                           >
-                            <svg className="h-5 w-5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+                            <svg className="h-5 w-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                               <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M3 3h2l.4 2M7 13h10l4-8H5.4M7 13L5.4 5M7 13l-2.293 2.293c-.63.63-.184 1.707.707 1.707H17m0 0a2 2 0 100 4 2 2 0 000-4zm-8 2a2 2 0 11-4 0 2 2 0 014 0z" />
                             </svg>
                           </button>
@@ -332,14 +411,11 @@ export default function HalamanKeranjang() {
                             type="button"
                             onClick={() => toggleWishlist(produk.id)}
                             className="inline-flex h-10 w-10 items-center justify-center rounded-full border border-gray-200 text-neutral-700 transition hover:border-primary-200 hover:text-primary-600"
-                            aria-label={isWishlisted(produk.id) ? 'Hapus dari wishlist' : 'Tambah ke wishlist'}
-                            title="Wishlist"
                           >
                             <svg
                               className={`h-5 w-5 ${isWishlisted(produk.id) ? 'fill-primary-600 text-primary-600' : 'fill-none'}`}
                               stroke="currentColor"
                               viewBox="0 0 24 24"
-                              aria-hidden="true"
                             >
                               <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.8} d="m12 21-1.45-1.32C5.4 15.01 2 11.93 2 8.15 2 5.07 4.42 3 7.4 3c1.69 0 3.31.79 4.35 2.04A5.63 5.63 0 0 1 16.1 3C19.08 3 21.5 5.07 21.5 8.15c0 3.78-3.4 6.86-8.55 11.55L12 21Z" />
                             </svg>
@@ -353,7 +429,6 @@ export default function HalamanKeranjang() {
             ) : null}
           </div>
 
-          {/* Desktop: Sidebar Summary */}
           <div className="hidden lg:block lg:col-span-1">
             <RingkasanBelanja
               subtotal={selectedSubtotal}
@@ -362,7 +437,6 @@ export default function HalamanKeranjang() {
             />
           </div>
 
-          {/* Mobile: Fixed Bottom Summary */}
           <div className="fixed bottom-0 left-0 right-0 z-40 lg:hidden">
             <RingkasanBelanja
               subtotal={selectedSubtotal}

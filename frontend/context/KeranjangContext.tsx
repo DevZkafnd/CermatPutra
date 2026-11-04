@@ -1,8 +1,9 @@
 'use client';
 
 import { createContext, useContext, useState, useEffect, ReactNode } from 'react';
-import { dummyKeranjang, addToDummyKeranjang, removeFromDummyKeranjang, updateDummyKeranjangJumlah, clearDummyKeranjang } from '@/lib/data/dummyData';
-import { Keranjang } from '@/types/pesanan.types';
+import { Keranjang, KeranjangResponse } from '@/types/pesanan.types';
+import apiClient from '@/lib/api';
+import { useAuth } from './AuthContext';
 
 interface KeranjangContextType {
   keranjang: Keranjang | null;
@@ -19,62 +20,83 @@ const KeranjangContext = createContext<KeranjangContextType | undefined>(undefin
 export function KeranjangProvider({ children }: { children: ReactNode }) {
   const [keranjang, setKeranjang] = useState<Keranjang | null>(null);
   const [loading, setLoading] = useState(false);
+  const { token } = useAuth(); // Ambil token dari AuthContext buat ngecek status login
 
   const refreshKeranjang = async () => {
+    // Kalau belum login, jangan buang-buang energi nembak API
+    if (!token) {
+      setKeranjang({ id: 'guest', item: [], total: 0 });
+      setLoading(false);
+      return;
+    }
+
     try {
       setLoading(true);
-      await new Promise(resolve => setTimeout(resolve, 300));
-      setKeranjang({ ...dummyKeranjang });
+      const res = await apiClient.get<KeranjangResponse>('/keranjang');
+      // Asumsi backend lu ngembaliin bentuk data keranjang sesuai type
+      setKeranjang(res.data.data);
     } catch (err) {
-      console.error('Gagal memuat keranjang:', err);
+      console.error('Gagal memuat keranjang dari API:', err);
+      // Fallback ke keranjang kosong kalo error
+      setKeranjang({ id: 'error', item: [], total: 0 });
     } finally {
       setLoading(false);
     }
   };
 
   const clearCart = () => {
-    clearDummyKeranjang();
-    setKeranjang({ ...dummyKeranjang });
+    setKeranjang({ id: 'guest', item: [], total: 0 });
   };
 
   const addToCart = async (data: { produk_id: string; jumlah: number }) => {
+    if (!token) {
+       alert("Silakan login terlebih dahulu untuk menambah produk ke keranjang.");
+       return;
+    }
     try {
-      addToDummyKeranjang(data.produk_id, data.jumlah);
-      setKeranjang({ ...dummyKeranjang });
-      await new Promise(resolve => setTimeout(resolve, 500));
-    } catch (err) {
+      // UBAH BAGIAN INI: Sesuaikan key dengan kemauan backend temen lu
+      await apiClient.post('/keranjang', {
+        produkId: data.produk_id, // Ganti jadi 'id' atau 'produk_id' tergantung API.md
+        jumlah: data.jumlah
+      });
+
+      await refreshKeranjang();
+    } catch (err: any) {
       console.error('Gagal menambah ke keranjang:', err);
+      alert(err.response?.data?.message || 'Gagal menambahkan produk');
       throw err;
     }
   };
 
   const removeFromCart = async (itemId: string) => {
+    if (!token) return;
     try {
-      removeFromDummyKeranjang(itemId);
-      setKeranjang({ ...dummyKeranjang });
-      await new Promise(resolve => setTimeout(resolve, 500));
-    } catch (err) {
+      await apiClient.delete(`/keranjang/${itemId}`);
+      await refreshKeranjang();
+    } catch (err: any) {
       console.error('Gagal menghapus dari keranjang:', err);
+      alert(err.response?.data?.message || 'Gagal menghapus produk');
       throw err;
     }
   };
 
   const updateJumlah = async (itemId: string, jumlah: number) => {
+    if (!token) return;
     try {
-      updateDummyKeranjangJumlah(itemId, jumlah);
-      setKeranjang({ ...dummyKeranjang });
-      await new Promise(resolve => setTimeout(resolve, 300));
-    } catch (err) {
+      await apiClient.put(`/keranjang/${itemId}`, { jumlah });
+      await refreshKeranjang();
+    } catch (err: any) {
       console.error('Gagal update jumlah keranjang:', err);
+      alert(err.response?.data?.message || 'Gagal mengupdate jumlah');
       throw err;
     }
   };
 
+  // Kapanpun token lu berubah (misal dari logout ke login), tarik ulang keranjangnya
   useEffect(() => {
     refreshKeranjang();
-  }, []);
+  }, [token]);
 
-  // Listen for cart clear event from AuthContext
   useEffect(() => {
     const handleCartCleared = () => {
       clearCart();

@@ -4,7 +4,6 @@ import { useState, useEffect } from 'react';
 import { useParams, useRouter } from 'next/navigation';
 import Link from 'next/link';
 import Image from 'next/image';
-import { getDummyPesananById } from '@/lib/data/dummyData';
 import { Pesanan } from '@/types/pesanan.types';
 import { formatRupiah, formatTanggal } from '@/lib/utils';
 import { canCancelOrder } from '@/lib/utils/orderUtils';
@@ -13,6 +12,7 @@ import Alert from '@/components/common/Alert';
 import Button from '@/components/common/Button';
 import OrderStatusTracker from '@/components/pesanan/OrderStatusTracker';
 import { useAuth } from '@/context/AuthContext';
+import apiClient from '@/lib/api';
 
 export default function HalamanDetailPesanan() {
   const { id } = useParams();
@@ -24,43 +24,58 @@ export default function HalamanDetailPesanan() {
   const [showCancelModal, setShowCancelModal] = useState(false);
   const [isCancelling, setIsCancelling] = useState(false);
 
+  const pesananId = typeof id === 'string' ? id : id?.[0];
+
   useEffect(() => {
     const fetchPesanan = async () => {
-      if (!token || !id) return;
+      if (!token || !pesananId) {
+        setLoading(false);
+        if (!pesananId) {
+          setError('ID pesanan tidak valid');
+        }
+        return;
+      }
 
       try {
         setLoading(true);
-        await new Promise(resolve => setTimeout(resolve, 500));
-        const foundPesanan = getDummyPesananById(typeof id === 'string' ? id : id[0]);
-        if (!foundPesanan) {
-          throw new Error('Pesanan tidak ditemukan');
-        }
-        setPesanan(foundPesanan);
+        const response = await apiClient.get(`/pesanan/${pesananId}`);
+
+        // Handle response structure: response.data.data or response.data
+        const pesananData = response.data.data || response.data;
+        setPesanan(pesananData);
         setError(null);
       } catch (err: any) {
-        setError(err.message || 'Gagal memuat pesanan');
+        if (err.response?.status === 404) {
+          setError('Pesanan tidak ditemukan');
+        } else if (err.response?.status === 401) {
+          setError('Sesi login telah berakhir. Silakan login kembali.');
+        } else {
+          const errorMessage = err.response?.data?.message || err.message || 'Gagal memuat pesanan';
+          setError(errorMessage);
+        }
       } finally {
         setLoading(false);
       }
     };
 
     fetchPesanan();
-  }, [token, id]);
+  }, [token, pesananId]);
 
   const handleCancelOrder = async () => {
-    if (!pesanan) return;
+    if (!pesanan || !pesananId) return;
 
     setIsCancelling(true);
     try {
-      // Simulate API call
-      await new Promise(resolve => setTimeout(resolve, 1000));
-      
-      // Update local state (in real app, this would refetch from backend)
-      setPesanan({ ...pesanan, status: 'DIBATALKAN' });
+      // TODO: Implement cancel order endpoint when available in backend
+      // For now, we'll show a message that the feature is not yet available
+      alert('Fitur pembatalan pesanan belum tersedia di API backend. Silakan hubungi customer service.');
       setShowCancelModal(false);
-      
-      // Show success message (could use toast/notification)
-      alert('Pesanan berhasil dibatalkan');
+
+      // If cancel endpoint becomes available, use this pattern:
+      // await apiClient.post(`/pesanan/${pesananId}/cancel`);
+      // Then refetch the order data:
+      // const response = await apiClient.get(`/pesanan/${pesananId}`);
+      // setPesanan(response.data.data || response.data);
     } catch (err) {
       alert('Gagal membatalkan pesanan. Silakan coba lagi.');
     } finally {

@@ -2,13 +2,13 @@
 
 import { useState, useEffect } from 'react';
 import Link from 'next/link';
-import { getDummyPesanan } from '@/lib/data/dummyData';
 import { Pesanan } from '@/types/pesanan.types';
 import { formatRupiah, formatTanggal } from '@/lib/utils';
 import Loading from '@/components/common/Loading';
 import Alert from '@/components/common/Alert';
 import Button from '@/components/common/Button';
 import { useAuth } from '@/context/AuthContext';
+import apiClient from '@/lib/api';
 
 export default function HalamanPesanan() {
   const { token } = useAuth();
@@ -18,15 +18,22 @@ export default function HalamanPesanan() {
 
   useEffect(() => {
     const fetchPesanan = async () => {
-      if (!token) return;
+      if (!token) {
+        setLoading(false);
+        return;
+      }
 
       try {
         setLoading(true);
-        await new Promise(resolve => setTimeout(resolve, 500));
-        setPesanan(getDummyPesanan());
+        const response = await apiClient.get('/pesanan');
+
+        // Handle response structure: response.data.data or response.data
+        const pesananData = response.data.data || response.data;
+        setPesanan(Array.isArray(pesananData) ? pesananData : []);
         setError(null);
       } catch (err: any) {
-        setError(err.message || 'Gagal memuat pesanan');
+        const errorMessage = err.response?.data?.message || err.message || 'Gagal memuat pesanan';
+        setError(errorMessage);
       } finally {
         setLoading(false);
       }

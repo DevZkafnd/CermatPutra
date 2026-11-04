@@ -8,7 +8,8 @@ import { useProduk } from '@/lib/hooks/useProduk';
 import Loading from '@/components/common/Loading';
 import Alert from '@/components/common/Alert';
 import Button from '@/components/common/Button';
-import { dummyKategoriProduk, dummyProduk } from '@/lib/data/dummyData';
+// KITA AKTIFKAN LAGI IMPORT INI HANYA UNTUK KATEGORI UI
+import { dummyKategoriProduk } from '@/lib/data/dummyData';
 
 const productGridClassName =
   'grid grid-cols-2 gap-3 md:grid-cols-4 md:gap-4 xl:grid-cols-5 2xl:grid-cols-6 min-[1920px]:grid-cols-7';
@@ -35,10 +36,12 @@ function HalamanProduk() {
   const kataKunci = searchParams.get('cari') || '';
   const kategoriSlug = searchParams.get('kategori') || '';
   const subkategori = searchParams.get('sub') || '';
+
   const kategoriAktif = useMemo(
     () => (kategoriSlug ? dummyKategoriProduk.find((item) => item.slug === kategoriSlug) || null : null),
     [kategoriSlug]
   );
+
   const { produk, loading, error, pagination } = useProduk({
     halaman,
     batas: 12,
@@ -56,14 +59,17 @@ function HalamanProduk() {
     },
     [kataKunci, kategoriAktif, subkategori]
   );
+
   const produkRekomendasi = useMemo(
-    () => [...dummyProduk].sort((a, b) => b.rating - a.rating || b.jumlah_ulasan - a.jumlah_ulasan).slice(0, 5),
-    []
+    () => [...produk].sort((a, b) => (b.rating || 0) - (a.rating || 0)).slice(0, 5),
+    [produk]
   );
+
   const produkTerlaris = useMemo(
-    () => [...dummyProduk].sort((a, b) => b.jumlah_terjual - a.jumlah_terjual).slice(0, 10),
-    []
+    () => [...produk].sort((a, b) => (b.jumlah_terjual || 0) - (a.jumlah_terjual || 0)).slice(0, 10),
+    [produk]
   );
+
   const showHighlights = !kataKunci && !kategoriSlug && !subkategori;
 
   useEffect(() => {
@@ -125,7 +131,7 @@ function HalamanProduk() {
           <ShortcutKategori kategori={[...dummyKategoriProduk]} activeSlug={kategoriAktif?.slug} />
         </div>
 
-        {showHighlights ? (
+        {showHighlights && produk.length > 0 ? (
           <>
             <section className="mb-6 rounded-[2rem] bg-white p-5 shadow-sm ring-1 ring-gray-200 md:p-6">
               <div className="mb-5 flex items-center justify-between gap-4">
@@ -147,9 +153,6 @@ function HalamanProduk() {
                   <p className="text-xs font-bold uppercase tracking-[0.35em] text-primary-500">Terlaris</p>
                   <h2 className="mt-2 text-2xl font-black text-neutral-900">Paling Banyak Dibeli</h2>
                 </div>
-                <p className="hidden text-sm text-gray-500 md:block">
-                  Urutan mengikuti data dummy jumlah pembelian tertinggi.
-                </p>
               </div>
               <div className={productGridClassName}>
                 {produkTerlaris.map((item) => (
@@ -186,7 +189,7 @@ function HalamanProduk() {
           </div>
         )}
 
-        {pagination && (
+        {pagination && pagination.total_halaman > 1 && (
           <div className="mt-8 flex justify-center gap-2">
             <Button
               onClick={() => setHalaman(halaman - 1)}

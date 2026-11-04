@@ -6,7 +6,6 @@ import Link from 'next/link';
 import Image from 'next/image';
 import { useKeranjang } from '@/context/KeranjangContext';
 import { useAuth } from '@/context/AuthContext';
-import { createDummyPesanan, getDummyAlamatUtama, getDummyProfil, getDummyAlamatList, dummyProduk } from '@/lib/data/dummyData';
 import { formatRupiah } from '@/lib/utils/formatRupiah';
 import Input from '@/components/common/Input';
 import Button from '@/components/common/Button';
@@ -16,33 +15,78 @@ import { MapComponent } from '@/components/map/MapComponent';
 import { MapModal } from '@/components/map/MapModal';
 import AddressSelector from '@/components/checkout/AddressSelector';
 import { AlamatPengguna } from '@/types/pengguna.types';
+import apiClient from '@/lib/api';
 
 type CheckoutMode = 'login' | 'register' | 'guest' | null;
 type AuthModalMode = 'login' | 'register' | null;
 
+type CheckoutAddress = AlamatPengguna & {
+  biteship_area_id?: string | null;
+};
+
+type BiteshipArea = {
+  id: string;
+  name: string;
+  administrative_division_level_1_name?: string;
+  administrative_division_level_2_name?: string;
+  administrative_division_level_3_name?: string;
+  postal_code?: string | number | null;
+};
+
+type BiteshipRate = {
+  id: string;
+  courier_name: string;
+  courier_code: string;
+  courier_service_name: string;
+  duration: string;
+  price: number;
+};
+
+const isExpressBiteshipRate = (rate: BiteshipRate) =>
+  /\b(YES|ONS|SDS|EXPRESS|INSTANT|BEST|SUPER|KILAT)\b|SAME[\s-]?DAY|NEXT[\s-]?DAY/i.test(
+    `${rate.courier_service_name} ${rate.duration}`
+  );
+
 export default function HalamanCheckout() {
   const router = useRouter();
-  const { keranjang, loading: keranjangLoading, refreshKeranjang } = useKeranjang();
-  const { token } = useAuth();
+  const { keranjang, loading: keranjangLoading, refreshKeranjang, removeFromCart } = useKeranjang();
+  const { token, pengguna } = useAuth();
   const [mode, setMode] = useState<CheckoutMode>(null);
   const [authModalOpen, setAuthModalOpen] = useState(false);
   const [authModalMode, setAuthModalMode] = useState<AuthModalMode>(null);
 
-  // Handle direct buy from product card
-  const [directBuyItem, setDirectBuyItem] = useState<{ produk_id: string; jumlah: number } | null>(null);
+  const [directBuyItem, setDirectBuyItem] = useState<{
+    produk_id: string;
+    jumlah: number;
+    produk?: any;
+  } | null>(null);
+  const [alamatList, setAlamatList] = useState<CheckoutAddress[]>([]);
+  const [selectedAddressId, setSelectedAddressId] = useState<string | null>(null);
+  const selectedAddress = useMemo(
+    () => alamatList.find((address) => address.id === selectedAddressId) || alamatList[0],
+    [alamatList, selectedAddressId]
+  );
 
+  // Ambil data buy direct & fetch detail produk dari API jika ada
   useEffect(() => {
-    // Check if there's a direct buy item
     if (typeof window !== 'undefined') {
       const directBuyData = window.localStorage.getItem('cermat-putra-direct-buy');
       if (directBuyData) {
         try {
           const parsed = JSON.parse(directBuyData);
-          // Check if data is fresh (within 5 minutes)
           if (parsed.timestamp && Date.now() - parsed.timestamp < 5 * 60 * 1000) {
-            setDirectBuyItem({ produk_id: parsed.produk_id, jumlah: parsed.jumlah });
+            apiClient
+              .get(`/produk/${parsed.produk_id}`)
+              .then((res) => {
+                const prod = res.data?.data || res.data;
+                setDirectBuyItem({
+                  produk_id: parsed.produk_id,
+                  jumlah: parsed.jumlah,
+                  produk: prod,
+                });
+              })
+              .catch((err) => console.error('Gagal mengambil detail produk buy direct:', err));
           }
-          // Clear the data
           window.localStorage.removeItem('cermat-putra-direct-buy');
         } catch (error) {
           console.error('Failed to parse direct buy data:', error);
@@ -51,10 +95,41 @@ export default function HalamanCheckout() {
     }
   }, []);
 
-  const alamatUtama = useMemo(() => getDummyAlamatUtama(), []);
-  const alamatList = useMemo(() => getDummyAlamatList(), []);
-  const profil = useMemo(() => getDummyProfil(), []);
-  const [selectedAddressId, setSelectedAddressId] = useState<string | null>(alamatUtama?.id || null);
+  // Tarik alamat asli dari API jika user login
+  useEffect(() => {
+    const fetchAlamatUser = async () => {
+      if (!token) return;
+      try {
+        const res = await apiClient.get('/alamat');
+        const dataAlamat: CheckoutAddress[] = res.data?.data || [];
+        setAlamatList(dataAlamat);
+
+        const utama = dataAlamat.find((a) => a.is_utama) || dataAlamat[0];
+        if (utama) {
+          setSelectedAddressId(utama.id);
+          setBilling({
+            provinsi: utama.provinsi || '',
+            kota: utama.kota || '',
+            kecamatan: utama.kecamatan || '',
+            kelurahan: utama.kelurahan || '',
+            kode_pos: utama.kode_pos || '',
+            alamat_lengkap: utama.alamat_lengkap || '',
+            latitude: utama.latitude || '',
+            longitude: utama.longitude || '',
+          });
+          setRecipient({
+            nama: utama.nama_penerima || pengguna?.nama || '',
+            email: utama.email || pengguna?.email || '',
+            nomor_telepon: utama.nomor_telepon || pengguna?.nomor_telepon || '',
+          });
+        }
+      } catch (err) {
+        console.error('Gagal mengambil alamat checkout:', err);
+      }
+    };
+
+    fetchAlamatUser();
+  }, [token, pengguna]);
 
   const [selectedItemIds, setSelectedItemIds] = useState<string[] | null>(() => {
     if (typeof window === 'undefined') return null;
@@ -69,35 +144,35 @@ export default function HalamanCheckout() {
   });
 
   const [recipient, setRecipient] = useState({
-    nama: profil.nama || '',
-    email: profil.email || '',
-    nomor_telepon: profil.nomor_telepon || '',
+    nama: pengguna?.nama || '',
+    email: pengguna?.email || '',
+    nomor_telepon: pengguna?.nomor_telepon || '',
   });
 
   const [billing, setBilling] = useState({
-    provinsi: alamatUtama?.provinsi || '',
-    kota: alamatUtama?.kota || '',
-    kecamatan: alamatUtama?.kecamatan || '',
-    kelurahan: alamatUtama?.kelurahan || '',
-    kode_pos: alamatUtama?.kode_pos || '',
-    alamat_lengkap: alamatUtama?.alamat_lengkap || '',
-    latitude: alamatUtama?.latitude || '',
-    longitude: alamatUtama?.longitude || '',
+    provinsi: '',
+    kota: '',
+    kecamatan: '',
+    kelurahan: '',
+    kode_pos: '',
+    alamat_lengkap: '',
+    latitude: '',
+    longitude: '',
   });
 
   const [mapModalOpen, setMapModalOpen] = useState(false);
-
-  const [isGeocoding, setIsGeocoding] =
-  useState(false);
+  const [isGeocoding, setIsGeocoding] = useState(false);
+  const [jarakKm, setJarakKm] = useState<number | null>(null);
+  const [loadingCODVerification, setLoadingCODVerification] = useState(false);
+  const [codVerificationError, setCodVerificationError] = useState<string | null>(null);
 
   const billingLocation =
-  billing.latitude.trim() !== '' &&
-  billing.longitude.trim() !== ''
-    ? {
-        lat: Number(billing.latitude),
-        lng: Number(billing.longitude),
-      }
-    : undefined;
+    billing.latitude.trim() !== '' && billing.longitude.trim() !== ''
+      ? {
+          lat: Number(billing.latitude),
+          lng: Number(billing.longitude),
+        }
+      : undefined;
 
   const isAddressReady =
     billing.provinsi.trim() !== '' &&
@@ -106,40 +181,15 @@ export default function HalamanCheckout() {
     billing.kode_pos.trim() !== '' &&
     billing.alamat_lengkap.trim().length >= 10;
 
-  // Reset GPS coordinates when official address changes
   useEffect(() => {
-    setBilling((current) => {
-      if (current.latitude === '' && current.longitude === '') {
-        return current;
-      }
-      return {
-        ...current,
-        latitude: '',
-        longitude: '',
-      };
-    });
-  }, [
-    billing.alamat_lengkap,
-    billing.kelurahan,
-    billing.kecamatan,
-    billing.kota,
-    billing.provinsi,
-    billing.kode_pos,
-  ]);
-
-  // Forward geocoding with debounce and AbortController
-  useEffect(() => {
-    if (!isAddressReady) {
+    if (!isAddressReady || token) {
       setIsGeocoding(false);
       return;
     }
-
     let abortController: AbortController | null = null;
-
     const timeoutId = window.setTimeout(async () => {
       abortController = new AbortController();
       setIsGeocoding(true);
-
       try {
         const query = [
           billing.alamat_lengkap,
@@ -154,45 +204,24 @@ export default function HalamanCheckout() {
           .join(', ');
 
         const response = await fetch(
-          `https://nominatim.openstreetmap.org/search?format=jsonv2&q=${encodeURIComponent(
-            query
-          )}&limit=1&countrycodes=id&accept-language=id`,
+          `https://nominatim.openstreetmap.org/search?format=jsonv2&q=${encodeURIComponent(query)}&limit=1&countrycodes=id&accept-language=id`,
           {
             signal: abortController.signal,
-            headers: {
-              'User-Agent': 'CermatPutra/1.0',
-            },
+            headers: { 'User-Agent': 'CermatPutra/1.0' },
           }
         );
 
-        if (!response.ok) {
-          throw new Error(`Forward geocoding gagal (${response.status})`);
-        }
-
+        if (!response.ok) throw new Error(`Forward geocoding gagal (${response.status})`);
         const results = await response.json();
-
-        if (!Array.isArray(results) || results.length === 0) {
-          console.warn('Lokasi alamat tidak ditemukan:', query);
-          return;
-        }
-
+        if (!Array.isArray(results) || results.length === 0) return;
         const result = results[0];
         const latitude = Number(result.lat);
         const longitude = Number(result.lon);
 
-        if (!Number.isFinite(latitude) || !Number.isFinite(longitude)) {
-          throw new Error('Koordinat hasil geocoding tidak valid.');
-        }
-
-        setBilling((current) => ({
-          ...current,
-          latitude: latitude.toString(),
-          longitude: longitude.toString(),
-        }));
+        if (!Number.isFinite(latitude) || !Number.isFinite(longitude)) throw new Error('Koordinat tidak valid');
+        setBilling((current) => ({ ...current, latitude: latitude.toString(), longitude: longitude.toString() }));
       } catch (error) {
-        if (error instanceof DOMException && error.name === 'AbortError') {
-          return;
-        }
+        if (error instanceof DOMException && error.name === 'AbortError') return;
         console.error('Forward geocoding error:', error);
       } finally {
         setIsGeocoding(false);
@@ -201,27 +230,111 @@ export default function HalamanCheckout() {
 
     return () => {
       window.clearTimeout(timeoutId);
-      if (abortController) {
-        abortController.abort();
-      }
+      if (abortController) abortController.abort();
     };
-  }, [
-    isAddressReady,
-    billing.alamat_lengkap,
-    billing.kelurahan,
-    billing.kecamatan,
-    billing.kota,
-    billing.provinsi,
-    billing.kode_pos,
-  ]);
+  }, [isAddressReady, billing.alamat_lengkap, billing.kelurahan, billing.kecamatan, billing.kota, billing.provinsi, billing.kode_pos, token]);
 
-  const [jarakKm, setJarakKm] = useState<number>(10);
+  useEffect(() => {
+    if (!token && mode !== 'guest') return;
+    setRecipient((current) => ({
+      ...current,
+      nama: current.nama || pengguna?.nama || '',
+      email: current.email || pengguna?.email || '',
+      nomor_telepon: current.nomor_telepon || pengguna?.nomor_telepon || '',
+    }));
+  }, [mode, pengguna, token]);
+
+  const handleAddressSelect = (address: AlamatPengguna) => {
+    setSelectedAddressId(address.id);
+    setBilling({
+      provinsi: address.provinsi || '',
+      kota: address.kota || '',
+      kecamatan: address.kecamatan || '',
+      kelurahan: address.kelurahan || '',
+      kode_pos: address.kode_pos || '',
+      alamat_lengkap: address.alamat_lengkap || '',
+      latitude: address.latitude || '',
+      longitude: address.longitude || '',
+    });
+    setRecipient({
+      nama: address.nama_penerima || recipient.nama,
+      email: address.email || recipient.email,
+      nomor_telepon: address.nomor_telepon || recipient.nomor_telepon,
+    });
+  };
+
+  const errors = useMemo(() => {
+    if (!token && mode !== 'guest') return {};
+
+    const next: Record<string, string> = {};
+    const nama = recipient.nama.trim();
+    const email = recipient.email.trim();
+    const tel = recipient.nomor_telepon.trim();
+
+    if (!nama) next.nama = 'Nama penerima wajib diisi';
+    if (!email) next.email = 'Email wajib diisi';
+    else if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) next.email = 'Format email tidak valid';
+    if (!tel) next.nomor_telepon = 'Nomor handphone wajib diisi';
+    else if (!/^\d+$/.test(tel)) next.nomor_telepon = 'Nomor handphone hanya angka';
+
+    if (token) {
+      // Jika login, cukup pastikan alamat sudah dipilih via komponen AddressSelector
+      if (!selectedAddressId) {
+        next.alamat = 'Silakan pilih alamat pengiriman';
+      }
+    } else {
+      // Jika guest, validasi seluruh form billing manual
+      const prov = billing.provinsi.trim();
+      const kota = billing.kota.trim();
+      const kec = billing.kecamatan.trim();
+      const alamat = billing.alamat_lengkap.trim();
+      const kodePos = billing.kode_pos.trim();
+
+      if (!prov) next.provinsi = 'Provinsi wajib diisi';
+      if (!kota) next.kota = 'Kota / Kabupaten wajib diisi';
+      if (!kec) next.kecamatan = 'Kecamatan wajib diisi';
+      if (!alamat) next.alamat_lengkap = 'Alamat wajib diisi';
+      else if (alamat.length < 10) next.alamat_lengkap = 'Alamat terlalu pendek';
+      if (!kodePos) next.kode_pos = 'Kode pos wajib diisi';
+      else if (!/^\d+$/.test(kodePos)) next.kode_pos = 'Kode pos hanya angka';
+
+      // Restriksi khusus Guest: Maksimal 50 KM
+      if (jarakKm !== null && jarakKm > 50) {
+        next.jarak = 'Mode Guest hanya melayani pengiriman dengan jarak maksimal 50 KM.';
+      }
+    }
+
+    return next;
+  }, [billing, mode, recipient, token, selectedAddressId, jarakKm]);
+
+  const cartItems = useMemo(() => keranjang?.item ?? [], [keranjang]);
+  const isInteractive = Boolean(token) || mode === 'guest';
+  const isReadOnly = !isInteractive;
+
+  const checkoutItems = useMemo(() => {
+    if (directBuyItem && directBuyItem.produk) {
+      return [
+        {
+          id: `direct-${directBuyItem.produk.id}`,
+          jumlah: directBuyItem.jumlah,
+          produk: {
+            id: directBuyItem.produk.id,
+            nama: directBuyItem.produk.nama,
+            harga: directBuyItem.produk.harga,
+            berat_gram: directBuyItem.produk.berat_gram || 0,
+            gambar_url: directBuyItem.produk.gambar_url,
+          },
+        },
+      ];
+    }
+    if (!selectedItemIds) return cartItems;
+    if (selectedItemIds.length === 0) return [];
+    const set = new Set(selectedItemIds);
+    return cartItems.filter((item) => set.has(item.id));
+  }, [cartItems, selectedItemIds, directBuyItem]);
+
   const [shippingType, setShippingType] = useState<'regular' | 'express'>('regular');
-  const [regularOption, setRegularOption] = useState('jne-reg');
-  const [expressOption, setExpressOption] = useState('jne-express');
-
-  const [paymentMethod, setPaymentMethod] = useState<'va' | 'cod'>('va');
-  const [vaBank, setVaBank] = useState<'BCA VA' | 'BNI VA' | 'BRI VA' | 'Mandiri VA' | 'Permata VA'>('BCA VA');
+  const [selectedBiteshipRateId, setSelectedBiteshipRateId] = useState('');
 
   const [voucherCode, setVoucherCode] = useState('');
   const [voucherApplied, setVoucherApplied] = useState<null | { code: string; potongan: number }>(null);
@@ -231,151 +344,373 @@ export default function HalamanCheckout() {
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
 
-  const cartItems = useMemo(() => keranjang?.item ?? [], [keranjang]);
-  const isInteractive = Boolean(token) || mode === 'guest';
-  const isReadOnly = !isInteractive;
+  // Tarif dan autocomplete area Biteship. API ini protected, sehingga hanya user login yang dapat menggunakannya.
+  const [biteshipRates, setBiteshipRates] = useState<BiteshipRate[]>([]);
+  const [loadingBiteship, setLoadingBiteship] = useState(false);
+  const [biteshipError, setBiteshipError] = useState<string | null>(null);
+  const [biteshipAreaQuery, setBiteshipAreaQuery] = useState('');
+  const [biteshipAreas, setBiteshipAreas] = useState<BiteshipArea[]>([]);
+  const [loadingBiteshipAreas, setLoadingBiteshipAreas] = useState(false);
+  const [savingBiteshipArea, setSavingBiteshipArea] = useState(false);
+  const [biteshipAreaError, setBiteshipAreaError] = useState<string | null>(null);
+  const [codVerificationVerified, setCodVerificationVerified] = useState(false);
+  const biteshipOriginAreaId = process.env.NEXT_PUBLIC_BITESHIP_ORIGIN_AREA_ID?.trim() || '';
+  const selectedBiteshipAreaId = selectedAddress?.biteship_area_id?.trim() || '';
 
-  const checkoutItems = useMemo(() => {
-    // If there's a direct buy item, use that instead of cart
-    if (directBuyItem) {
-      const produk = dummyProduk.find((p) => p.id === directBuyItem.produk_id);
-      if (produk) {
-        return [
-          {
-            id: `direct-${produk.id}`,
-            jumlah: directBuyItem.jumlah,
-            produk: {
-              id: produk.id,
-              nama: produk.nama,
-              harga: produk.harga,
-              berat_gram: produk.berat_gram,
-              gambar_url: produk.gambar_url,
-            },
-          },
-        ];
-      }
-    }
-
-    // Otherwise use cart items
-    if (!selectedItemIds) return cartItems;
-    if (selectedItemIds.length === 0) return [];
-    const set = new Set(selectedItemIds);
-    return cartItems.filter((item) => set.has(item.id));
-  }, [cartItems, selectedItemIds, directBuyItem]);
-
+  // Alamat lama mungkin belum memiliki biteship_area_id. Isi pencarian otomatis
+  // dari kecamatan/kota yang sudah tersimpan agar pengguna tidak perlu mengetik ulang.
   useEffect(() => {
-    if (!token && mode !== 'guest') return;
-    setRecipient((current) => ({
-      ...current,
-      nama: current.nama || profil.nama || '',
-      email: current.email || profil.email || '',
-      nomor_telepon: current.nomor_telepon || profil.nomor_telepon || '',
-    }));
-  }, [mode, profil.email, profil.nama, profil.nomor_telepon, token]);
-
-  const handleAddressSelect = (address: AlamatPengguna) => {
-    setSelectedAddressId(address.id);
-    setBilling({
-      provinsi: address.provinsi,
-      kota: address.kota,
-      kecamatan: address.kecamatan,
-      kelurahan: address.kelurahan,
-      kode_pos: address.kode_pos,
-      alamat_lengkap: address.alamat_lengkap,
-      latitude: address.latitude,
-      longitude: address.longitude,
-    });
-    setRecipient({
-      nama: address.nama_penerima,
-      email: address.email || recipient.email,
-      nomor_telepon: address.nomor_telepon,
-    });
-  };
-
-  const errors = useMemo(() => {
-    if (!isInteractive) return {};
-
-    const next: Record<string, string> = {};
-    const nama = recipient.nama.trim();
-    const email = recipient.email.trim();
-    const tel = recipient.nomor_telepon.trim();
-    const prov = billing.provinsi.trim();
-    const kota = billing.kota.trim();
-    const kec = billing.kecamatan.trim();
-    const alamat = billing.alamat_lengkap.trim();
-    const kodePos = billing.kode_pos.trim();
-
-    if (!nama) next.nama = 'Nama penerima wajib diisi';
-
-    if (!email) next.email = 'Email wajib diisi';
-    else if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) next.email = 'Format email tidak valid';
-
-    if (!tel) next.nomor_telepon = 'Nomor handphone wajib diisi';
-    else if (!/^\d+$/.test(tel)) next.nomor_telepon = 'Nomor handphone hanya angka';
-
-    if (!prov) next.provinsi = 'Provinsi wajib diisi';
-    if (!kota) next.kota = 'Kota / Kabupaten wajib diisi';
-    if (!kec) next.kecamatan = 'Kecamatan wajib diisi';
-
-    if (!alamat) next.alamat_lengkap = 'Alamat wajib diisi';
-    else if (alamat.length < 10) next.alamat_lengkap = 'Alamat terlalu pendek';
-
-    if (!kodePos) next.kode_pos = 'Kode pos wajib diisi';
-    else if (!/^\d+$/.test(kodePos)) next.kode_pos = 'Kode pos hanya angka';
-
-    return next;
-  }, [billing.alamat_lengkap, billing.kecamatan, billing.kode_pos, billing.kota, billing.provinsi, isInteractive, recipient.email, recipient.nama, recipient.nomor_telepon]);
+    const savedAreaId = selectedAddress?.biteship_area_id?.trim();
+    const existingAddressQuery = selectedAddress?.kecamatan?.trim() || selectedAddress?.kota?.trim() || '';
+    setBiteshipAreaQuery(savedAreaId ? '' : existingAddressQuery);
+    setBiteshipAreas([]);
+    setBiteshipAreaError(null);
+  }, [selectedAddressId, selectedAddress?.biteship_area_id, selectedAddress?.kecamatan, selectedAddress?.kota]);
 
   const totalPotongan = voucherApplied?.potongan ?? 0;
   const subtotal = useMemo(() => {
     return checkoutItems.reduce((total, item) => total + item.produk.harga * item.jumlah, 0);
   }, [checkoutItems]);
 
-  const regularOptions = useMemo(
-    () => [
-      { key: 'jne-reg', title: 'JNE REG', estimasi: 'Estimasi 2-3 Hari', ongkir: 18000, kurir: 'JNE', layanan: 'REG' },
-      { key: 'jnt-reg', title: 'J&T REG', estimasi: 'Estimasi 2-4 Hari', ongkir: 16000, kurir: 'J&T', layanan: 'REG' },
-      { key: 'jnt-cargo', title: 'J&T Cargo', estimasi: 'Estimasi 3-5 Hari', ongkir: 22000, kurir: 'J&T Cargo', layanan: 'CARGO' },
-      { key: 'id-express', title: 'ID Express', estimasi: 'Estimasi 2-4 Hari', ongkir: 17000, kurir: 'ID Express', layanan: 'REG' },
-    ],
-    []
-  );
-
-  const expressOptions = useMemo(
-    () => [
-      { key: 'jne-express', title: 'JNE YES', estimasi: 'Estimasi 1-2 Hari', ongkir: 38000, kurir: 'JNE', layanan: 'YES' },
-      { key: 'jnt-express', title: 'J&T Express', estimasi: 'Estimasi 1-2 Hari', ongkir: 36000, kurir: 'J&T', layanan: 'EXPRESS' },
-      { key: 'id-express-fast', title: 'ID Express Fast', estimasi: 'Estimasi 1-2 Hari', ongkir: 37000, kurir: 'ID Express', layanan: 'FAST' },
-    ],
-    []
-  );
-
-  const shippingInfo = useMemo(() => {
-    const distance = Math.max(0, Number.isFinite(jarakKm) ? jarakKm : 0);
-    if (shippingType === 'express' && distance <= 50) {
-      return { tipe: 'express' as const, kurir: 'Sopir Toko', layanan: null, estimasi: 'Estimasi 0-1 Hari', ongkir: 0 };
+  // Cari area Biteship agar alamat lama dapat dipasangkan dengan area ID yang dibutuhkan API ongkir.
+  useEffect(() => {
+    const query = biteshipAreaQuery.trim();
+    if (!token || query.length < 3) {
+      setBiteshipAreas([]);
+      setLoadingBiteshipAreas(false);
+      setBiteshipAreaError(null);
+      return;
     }
 
-    if (shippingType === 'express') {
-      const found = expressOptions.find((item) => item.key === expressOption) || expressOptions[0];
-      return { tipe: 'express' as const, kurir: found.kurir, layanan: found.layanan, estimasi: found.estimasi, ongkir: found.ongkir };
+    let cancelled = false;
+    const timeoutId = window.setTimeout(async () => {
+      setLoadingBiteshipAreas(true);
+      setBiteshipAreaError(null);
+      try {
+        const response = await apiClient.get('/alamat/biteship-areas', {
+          params: { search: query },
+        });
+        const payload = response.data?.data;
+        const areas = Array.isArray(payload?.areas)
+          ? payload.areas
+          : Array.isArray(payload?.data?.areas)
+            ? payload.data.areas
+            : Array.isArray(payload)
+              ? payload
+              : [];
+
+        if (!cancelled) {
+          setBiteshipAreas(
+            areas.filter((area: any) => typeof area?.id === 'string' && typeof area?.name === 'string')
+          );
+          if (areas.length === 0) {
+            setBiteshipAreaError('Area tidak ditemukan. Coba nama kecamatan atau kota yang lebih spesifik.');
+          }
+        }
+      } catch (err: any) {
+        if (!cancelled) {
+          setBiteshipAreas([]);
+          setBiteshipAreaError(
+            err.response?.data?.message || 'Gagal mencari area Biteship. Coba lagi beberapa saat.'
+          );
+        }
+      } finally {
+        if (!cancelled) setLoadingBiteshipAreas(false);
+      }
+    }, 350);
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timeoutId);
+    };
+  }, [token, biteshipAreaQuery]);
+
+  // Simpan Biteship area ID ke alamat terpilih. Backend terbaru mendukung field biteship_area_id pada PUT /alamat/:id.
+  const handleSelectBiteshipArea = async (area: BiteshipArea) => {
+
+    const postalCodeFromArea =
+      area.postal_code != null
+        ? String(area.postal_code).trim()
+        : '';
+
+    const postalCodeFromAddress =
+      String(selectedAddress.kode_pos ?? '').trim();
+
+    const normalizedPostalCode =
+      postalCodeFromArea || postalCodeFromAddress;
+
+    if (!normalizedPostalCode) {
+     setBiteshipAreaError(
+    'Kode pos tidak tersedia. Periksa alamat pengiriman terlebih dahulu.'
+     );
+     return;
     }
 
-    const found = regularOptions.find((item) => item.key === regularOption) || regularOptions[0];
-    return { tipe: 'regular' as const, kurir: found.kurir, layanan: found.layanan, estimasi: found.estimasi, ongkir: found.ongkir };
-  }, [expressOption, expressOptions, jarakKm, regularOption, regularOptions, shippingType]);
+    setSavingBiteshipArea(true);
+    setBiteshipAreaError(null);
+    try {
+      const updatedAddress: CheckoutAddress = {
+      ...selectedAddress,
+      biteship_area_id: area.id,
+      kecamatan:
+        area.administrative_division_level_3_name ||
+        area.name ||
+        selectedAddress.kecamatan,
+      kota:
+        area.administrative_division_level_2_name ||
+        selectedAddress.kota,
+      provinsi:
+        area.administrative_division_level_1_name ||
+        selectedAddress.provinsi,
+        kode_pos: normalizedPostalCode,
+};
 
-  const codAvailable = shippingInfo.kurir === 'Sopir Toko' && shippingType === 'express' && jarakKm <= 50;
+      await apiClient.put(`/alamat/${selectedAddress.id}`, {
+        biteship_area_id: updatedAddress.biteship_area_id,
+        kecamatan: updatedAddress.kecamatan,
+        kota: updatedAddress.kota,
+        provinsi: updatedAddress.provinsi,
+        kode_pos: normalizedPostalCode,
+      });
+
+      setAlamatList((current) =>
+        current.map((address) => (address.id === updatedAddress.id ? updatedAddress : address))
+      );
+      setBilling((current) => ({
+        ...current,
+        kecamatan: updatedAddress.kecamatan || current.kecamatan,
+        kota: updatedAddress.kota || '',
+        provinsi: updatedAddress.provinsi || '',
+        kode_pos: updatedAddress.kode_pos || '',
+      }));
+      setBiteshipAreaQuery('');
+      setBiteshipAreas([]);
+      setSuccess(`Area pengiriman ${area.name} berhasil disimpan.`);
+    } catch (err: any) {
+      setBiteshipAreaError(
+        err.response?.data?.message || 'Gagal menyimpan area Biteship ke alamat. Coba lagi.'
+      );
+    } finally {
+      setSavingBiteshipArea(false);
+    }
+  };
+
+  // Tarif Biteship asli. Tidak ada fallback ke harga kurir statis jika API gagal.
+  useEffect(() => {
+    let cancelled = false;
+
+    if (!token) {
+      setBiteshipRates([]);
+      setLoadingBiteship(false);
+      setBiteshipError('Tarif Biteship tersedia setelah login dan memilih alamat yang tersimpan.');
+      return;
+    }
+    if (checkoutItems.length === 0) {
+      setBiteshipRates([]);
+      setBiteshipError(null);
+      setLoadingBiteship(false);
+      return;
+    }
+    if (!selectedBiteshipAreaId) {
+      setBiteshipRates([]);
+      setLoadingBiteship(false);
+      setBiteshipError('Pilih area Biteship untuk alamat ini terlebih dahulu agar tarif pengiriman bisa dihitung.');
+      return;
+    }
+    if (!biteshipOriginAreaId) {
+      setBiteshipRates([]);
+      setLoadingBiteship(false);
+      setBiteshipError('BITESHIP_ORIGIN_AREA_ID belum diteruskan ke frontend melalui NEXT_PUBLIC_BITESHIP_ORIGIN_AREA_ID.');
+      return;
+    }
+
+    const items = checkoutItems.map((item) => ({
+      name: item.produk.nama,
+      value: Math.max(0, Number(item.produk.harga) || 0),
+      weight: Math.max(1, Number(item.produk.berat_gram) || 1000),
+      quantity: Math.max(1, Number(item.jumlah) || 1),
+    }));
+
+    const loadRates = async () => {
+      setLoadingBiteship(true);
+      setBiteshipError(null);
+      try {
+        const response = await apiClient.post('/alamat/ongkir/biteship', {
+          originAreaId: biteshipOriginAreaId,
+          destinationAreaId: selectedBiteshipAreaId,
+          couriers: 'jne,jnt,sicepat',
+          items,
+        });
+
+        const payload = response.data?.data;
+        const rawRates: any[] = Array.isArray(payload)
+          ? payload
+          : Array.isArray(payload?.pricing)
+            ? payload.pricing
+            : Array.isArray(payload?.data)
+              ? payload.data
+              : [];
+
+        const normalizedRates: BiteshipRate[] = rawRates
+          .map((rate, index) => {
+            const courierCode = String(rate.courier_code || rate.company || 'kurir').toLowerCase();
+            const companyName = typeof rate.company === 'string' ? rate.company : rate.company?.name;
+            const serviceName = String(
+              rate.courier_service_name || rate.courier_service_code || rate.service_name || rate.service_type || 'Layanan'
+            );
+            const duration = String(
+              rate.duration ||
+                [rate.shipment_duration_range, rate.shipment_duration_unit].filter(Boolean).join(' ') ||
+                'Estimasi mengikuti kurir'
+            );
+            const price = Number(rate.price);
+            return {
+              id: `${courierCode}-${serviceName}-${price}-${index}`,
+              courier_name: String(rate.courier_name || companyName || courierCode.toUpperCase()),
+              courier_code: courierCode,
+              courier_service_name: serviceName,
+              duration,
+              price,
+            };
+          })
+          .filter((rate) => Number.isFinite(rate.price) && rate.price >= 0);
+
+        if (cancelled) return;
+        setBiteshipRates(normalizedRates);
+        setSelectedBiteshipRateId((current) =>
+          normalizedRates.some((rate) => rate.id === current) ? current : normalizedRates[0]?.id || ''
+        );
+        if (normalizedRates.length === 0) {
+          setBiteshipError('Biteship tidak mengembalikan tarif untuk area dan produk ini. Pastikan area dan berat produk benar.');
+        }
+      } catch (err: any) {
+        if (!cancelled) {
+          setBiteshipRates([]);
+          setSelectedBiteshipRateId('');
+          setBiteshipError(err.response?.data?.message || 'Gagal mengambil tarif Biteship. Periksa area tujuan dan konfigurasi API.');
+        }
+      } finally {
+        if (!cancelled) setLoadingBiteship(false);
+      }
+    };
+
+    loadRates();
+    return () => {
+      cancelled = true;
+    };
+  }, [token, checkoutItems, selectedBiteshipAreaId, biteshipOriginAreaId]);
+
+  // Verifikasi COD menggunakan kontrak backend terbaru: { destLat, destLng } -> { bisa_cod, jarak_km }.
+  const fetchCODVerification = async () => {
+    if (!token) {
+      setCodVerificationVerified(false);
+      return;
+    }
+
+    const destinationLat = Number(billing.latitude);
+    const destinationLng = Number(billing.longitude);
+    if (!billing.latitude || !billing.longitude || !Number.isFinite(destinationLat) || !Number.isFinite(destinationLng)) {
+      setCodVerificationVerified(false);
+      setCodVerificationError('Koordinat lokasi alamat belum tersedia. Perbarui titik lokasi alamat terlebih dahulu.');
+      return;
+    }
+
+    try {
+      setLoadingCODVerification(true);
+      setCodVerificationError(null);
+      setCodVerificationVerified(false);
+
+      const response = await apiClient.post('/alamat/cod/verifikasi', {
+        destLat: destinationLat,
+        destLng: destinationLng,
+      });
+      const data = response.data?.data || response.data;
+      const distance = Number(data?.jarak_km);
+      const canCOD = data?.bisa_cod === true && Number.isFinite(distance) && distance <= 50;
+
+      if (Number.isFinite(distance)) setJarakKm(distance);
+      setCodVerificationVerified(canCOD);
+      if (!canCOD) {
+        setCodVerificationError(
+          Number.isFinite(distance)
+            ? `Lokasi ${distance.toFixed(1)} km dari gudang. Pengiriman Sopir Toko hanya tersedia sampai 50 km.`
+            : 'Lokasi belum dapat diverifikasi untuk pengiriman Sopir Toko.'
+        );
+      }
+    } catch (err: any) {
+      setCodVerificationVerified(false);
+      setCodVerificationError(err.response?.data?.message || 'Gagal memverifikasi jarak COD.');
+    } finally {
+      setLoadingCODVerification(false);
+    }
+  };
 
   useEffect(() => {
-    if (paymentMethod === 'cod' && !codAvailable) {
-      setPaymentMethod('va');
+    if (token && billing.latitude && billing.longitude) {
+      fetchCODVerification();
+    } else {
+      setCodVerificationVerified(false);
+      setCodVerificationError(null);
+      if (token) setJarakKm(null);
     }
-  }, [codAvailable, paymentMethod]);
+    // Koordinat alamat berubah hanya saat alamat atau titik peta berubah.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [token, billing.latitude, billing.longitude]);
+
+  const visibleBiteshipRates = useMemo(
+    () => biteshipRates.filter((rate) => (shippingType === 'express' ? isExpressBiteshipRate(rate) : !isExpressBiteshipRate(rate))),
+    [biteshipRates, shippingType]
+  );
+  const selectedBiteshipRate = visibleBiteshipRates.find((rate) => rate.id === selectedBiteshipRateId) || visibleBiteshipRates[0];
+
+  useEffect(() => {
+    if (shippingType === 'express' && codVerificationVerified && jarakKm !== null && jarakKm <= 50) return;
+    if (!visibleBiteshipRates.some((rate) => rate.id === selectedBiteshipRateId)) {
+      setSelectedBiteshipRateId(visibleBiteshipRates[0]?.id || '');
+    }
+  }, [shippingType, codVerificationVerified, jarakKm, visibleBiteshipRates, selectedBiteshipRateId]);
+
+  const driverDeliveryAvailable =
+    shippingType === 'express' && codVerificationVerified && !codVerificationError && jarakKm !== null && jarakKm <= 50;
+
+  const shippingInfo = useMemo(() => {
+    if (driverDeliveryAvailable) {
+      return {
+        tipe: 'express' as const,
+        kurir: 'Sopir Toko',
+        layanan: null as string | null,
+        estimasi: 'Estimasi 0-1 Hari',
+        ongkir: 0,
+        rateId: null as string | null,
+      };
+    }
+    if (selectedBiteshipRate) {
+      return {
+        tipe: shippingType,
+        kurir: selectedBiteshipRate.courier_code,
+        layanan: selectedBiteshipRate.courier_service_name,
+        estimasi: selectedBiteshipRate.duration,
+        ongkir: selectedBiteshipRate.price,
+        rateId: selectedBiteshipRate.id,
+      };
+    }
+    return {
+      tipe: shippingType,
+      kurir: '',
+      layanan: null as string | null,
+      estimasi: '',
+      ongkir: 0,
+      rateId: null as string | null,
+    };
+  }, [driverDeliveryAvailable, selectedBiteshipRate, shippingType]);
 
   const ongkir = shippingInfo.ongkir;
   const totalBayar = Math.max(0, subtotal + ongkir - totalPotongan);
-  const isContinueEnabled = isInteractive && checkoutItems.length > 0 && Object.keys(errors).length === 0;
+
+  // Tarif harus benar-benar berasal dari Biteship, atau pengiriman Sopir Toko yang sudah diverifikasi.
+  const shippingSelectionValid = Boolean(token) && (driverDeliveryAvailable || Boolean(selectedBiteshipRate));
+  const isContinueEnabled =
+    isInteractive && checkoutItems.length > 0 && Object.keys(errors).length === 0 && shippingSelectionValid;
 
   if (keranjangLoading) {
     return (
@@ -387,15 +722,12 @@ export default function HalamanCheckout() {
     );
   }
 
-  // Only show empty cart message if there's no direct buy item
   if (!directBuyItem && (!keranjang || cartItems.length === 0)) {
     return (
       <div className="container mx-auto px-4 py-12">
         <Alert type="info" message="Keranjang belanja kosong" className="mb-4" />
         <div className="text-center">
-          <Link href="/produk">
-            <Button>Mulai Belanja</Button>
-          </Link>
+          <Link href="/produk"><Button>Mulai Belanja</Button></Link>
         </div>
       </div>
     );
@@ -406,9 +738,7 @@ export default function HalamanCheckout() {
       <div className="container mx-auto px-4 py-12">
         <Alert type="info" message="Tidak ada produk yang dipilih untuk Checkout." className="mb-4" />
         <div className="text-center">
-          <Link href="/keranjang">
-            <Button>Kembali ke Keranjang</Button>
-          </Link>
+          <Link href="/keranjang"><Button>Kembali ke Keranjang</Button></Link>
         </div>
       </div>
     );
@@ -419,39 +749,41 @@ export default function HalamanCheckout() {
     setSuccess('');
     setError('');
     setVoucherError('');
-
     if (!code) {
       setVoucherApplied(null);
       return;
     }
-
     if (code === 'MAYANSNEW' || code === 'CPHEMAT') {
       setVoucherApplied({ code, potongan: 25000 });
       setSuccess(`Voucher ${code} berhasil digunakan`);
       return;
     }
-
     setVoucherApplied(null);
     setVoucherError('Voucher tidak valid');
   };
 
-  const handleContinuePayment = async () => {
+const handleContinuePayment = async () => {
+    // Guard clause: pastikan tidak ada error validasi form
+    if (Object.keys(errors).length > 0) {
+      setError('Harap lengkapi semua data penerima dan alamat pengiriman.');
+      return;
+    }
+    if (!shippingSelectionValid) {
+      setError('Pilih area alamat Biteship dan tarif pengiriman yang tersedia sebelum melanjutkan.');
+      return;
+    }
+
     setError('');
     setSuccess('');
     setIsSubmitting(true);
 
     try {
-      await new Promise(resolve => setTimeout(resolve, 900));
-
-      const checkoutIds = new Set(checkoutItems.map((item) => item.id));
-      const nextSelected = (selectedItemIds ?? cartItems.map((item) => item.id)).filter((id) => !checkoutIds.has(id));
-      if (typeof window !== 'undefined') {
-        window.localStorage.setItem('cermat-putra-cart-selected', JSON.stringify(nextSelected));
-        setSelectedItemIds(nextSelected);
-      }
-
-      const pesanan = createDummyPesanan({
-        items: checkoutItems,
+      const payload = {
+        alamat_id: token ? selectedAddressId : undefined,
+        items: checkoutItems.map((item) => ({
+          produk_id: item.produk.id,
+          jumlah: item.jumlah,
+        })),
         nama_penerima: recipient.nama.trim(),
         nomor_telepon: recipient.nomor_telepon.trim(),
         email: recipient.email.trim(),
@@ -466,19 +798,75 @@ export default function HalamanCheckout() {
         metode_pengiriman: shippingType,
         jarak_km: jarakKm,
         kurir: shippingInfo.kurir,
-        layanan: shippingInfo.layanan,
+        layanan_kurir: shippingInfo.layanan,
+        ongkir: shippingInfo.ongkir,
         estimasi: shippingInfo.estimasi,
-        metode_pembayaran: paymentMethod === 'va' ? 'VIRTUAL_ACCOUNT' : 'COD',
-        bank_va: paymentMethod === 'va' ? vaBank : null,
-        voucher: voucherApplied?.code || null,
-        potongan: totalPotongan,
-        ongkir,
+        metode_pembayaran: 'VIRTUAL_ACCOUNT', // Pembayaran online melalui Midtrans saja
+        bank_va: null, // Bank selection handled by Midtrans UI
+        kode_voucher: voucherApplied?.code || null,
+        voucher_code: voucherApplied?.code || null,
         total_bayar: totalBayar,
-      });
+      };
+
+      const res = await apiClient.post('/pesanan/checkout', payload);
+
+      // LOG: Lihat struktur response dari backend
+      console.log('Response Checkout Backend:', res.data);
+
+      const checkoutData = res.data?.data;
+
+      // Ekstrak pesanan ID dari response
+      const pesananId = checkoutData?.pesanan?.id || checkoutData?.id;
+
+      // Ekstrak snap_token dari response (untuk VA)
+      const snapToken = checkoutData?.snap_token;
+
+      // Validasi pesananId harus ada
+      if (!pesananId) {
+        throw new Error('Gagal mendapatkan ID pesanan dari server.');
+      }
+
+      // Hapus item yang di-checkout dari keranjang
+      const cartItemsToRemove = checkoutItems.filter((item) => !item.id.startsWith('direct-'));
+      if (cartItemsToRemove.length > 0) {
+        await Promise.allSettled(
+          cartItemsToRemove.map((item) => removeFromCart(item.id))
+        );
+      }
+
+      // Update state item terpilih di Local Storage
+      const checkoutIds = new Set(checkoutItems.map((item) => item.id));
+      const nextSelected = (selectedItemIds ?? cartItems.map((item) => item.id)).filter(
+        (id) => !checkoutIds.has(id)
+      );
+
+      if (typeof window !== 'undefined') {
+        window.localStorage.setItem('cermat-putra-cart-selected', JSON.stringify(nextSelected));
+        setSelectedItemIds(nextSelected);
+      }
+
       await refreshKeranjang();
-      router.push(`/pembayaran?id=${encodeURIComponent(pesanan.id)}`);
+
+      // Simpan snap_token Midtrans ke sessionStorage jika tersedia
+      if (snapToken) {
+        if (typeof window !== 'undefined') {
+          const midtransData = {
+            orderId: pesananId,
+            snapToken: snapToken,
+            createdAt: Date.now(),
+          };
+          window.sessionStorage.setItem(
+            `cermat-putra-midtrans-${pesananId}`,
+            JSON.stringify(midtransData)
+          );
+          console.log('Snap token saved to sessionStorage:', midtransData);
+        }
+      }
+
+      // Redirect ke halaman pembayaran
+      router.push(`/pembayaran?id=${encodeURIComponent(pesananId)}`);
     } catch (err: any) {
-      setError(err.message || 'Gagal melakukan checkout');
+      setError(err.response?.data?.message || err.message || 'Gagal melakukan checkout');
     } finally {
       setIsSubmitting(false);
     }
@@ -533,7 +921,6 @@ export default function HalamanCheckout() {
             </button>
           </div>
 
-          {/* Simple placeholder for modal - in production use a real modal component */}
           {authModalOpen && (
             <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm">
               <div className="w-full max-w-md rounded-2xl bg-white p-8 shadow-xl mx-4">
@@ -541,41 +928,20 @@ export default function HalamanCheckout() {
                   <h2 className="text-2xl font-bold text-gray-800">
                     {authModalMode === 'login' ? 'Login' : 'Register'}
                   </h2>
-                  <button
-                    onClick={() => {
-                      setAuthModalOpen(false);
-                      setAuthModalMode(null);
-                    }}
-                    className="text-gray-500 hover:text-gray-700"
-                  >
-                    <svg className="h-6 w-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
-                    </svg>
+                  <button onClick={() => { setAuthModalOpen(false); setAuthModalMode(null); }} className="text-gray-500 hover:text-gray-700">
+                    <svg className="h-6 w-6" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" /></svg>
                   </button>
                 </div>
                 <p className="text-gray-600 mb-6">
-                  {authModalMode === 'login' 
-                    ? 'Silakan login dengan akun Anda untuk melanjutkan checkout.' 
-                    : 'Buat akun baru untuk checkout lebih cepat di masa depan.'}
+                  {authModalMode === 'login' ? 'Silakan login dengan akun Anda untuk melanjutkan checkout.' : 'Buat akun baru untuk checkout lebih cepat di masa depan.'}
                 </p>
                 <div className="space-y-3">
                   <Link href={`/${authModalMode}?redirect=/checkout`}>
-                    <button
-                      type="button"
-                      onClick={() => setAuthModalOpen(false)}
-                      className="w-full rounded-lg bg-primary-600 px-4 py-3 text-white font-semibold transition hover:bg-primary-700 active:bg-primary-800"
-                    >
+                    <button type="button" onClick={() => setAuthModalOpen(false)} className="w-full rounded-lg bg-primary-600 px-4 py-3 text-white font-semibold transition hover:bg-primary-700">
                       Buka Halaman {authModalMode === 'login' ? 'Login' : 'Register'}
                     </button>
                   </Link>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setAuthModalOpen(false);
-                      setAuthModalMode(null);
-                    }}
-                    className="w-full rounded-lg border border-gray-300 px-4 py-3 text-gray-700 font-semibold transition hover:bg-gray-50"
-                  >
+                  <button type="button" onClick={() => { setAuthModalOpen(false); setAuthModalMode(null); }} className="w-full rounded-lg border border-gray-300 px-4 py-3 text-gray-700 font-semibold transition hover:bg-gray-50">
                     Tutup
                   </button>
                 </div>
@@ -588,6 +954,8 @@ export default function HalamanCheckout() {
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-8 items-start">
         <div className="lg:col-span-2">
           <div className={`space-y-6 ${isReadOnly ? 'opacity-60' : ''}`}>
+
+            {/* INFORMASI PENERIMA */}
             <div className={`rounded-2xl border border-gray-200 bg-white p-6 shadow-sm ${isReadOnly ? 'pointer-events-none' : ''}`}>
               <h2 className="text-lg font-black text-neutral-900">Informasi Penerima</h2>
               <p className="mt-1 text-sm text-gray-500">Data penerima untuk kebutuhan pengiriman dan notifikasi.</p>
@@ -623,344 +991,308 @@ export default function HalamanCheckout() {
               </div>
             </div>
 
-            {/* Address Selector - Shows saved addresses for logged in users */}
-            {token && alamatList.length > 0 && (
-              <AddressSelector
-                selectedAddressId={selectedAddressId}
-                onSelectAddress={handleAddressSelect}
-              />
+            {/* ALAMAT PENGIRIMAN: LOGIN USER */}
+            {token && (
+              <div className="space-y-3">
+                <AddressSelector
+                  alamatList={alamatList}
+                  selectedAddressId={selectedAddressId}
+                  onSelectAddress={handleAddressSelect}
+                />
+
+                {selectedAddress ? (
+                  <div className="rounded-2xl border border-gray-200 bg-white p-5 shadow-sm">
+                    <h3 className="text-sm font-bold text-neutral-900">Area Pengiriman Biteship</h3>
+                    <p className="mt-1 text-xs text-gray-500">
+                      Pilih area tujuan yang paling sesuai. Area ID ini dipakai untuk menghitung tarif kurir asli dari Biteship.
+                    </p>
+                    {selectedAddress.biteship_area_id ? (
+                      <p className="mt-3 rounded-lg border border-green-200 bg-green-50 px-3 py-2 text-xs text-green-700">
+                        Area tujuan sudah tersimpan untuk alamat ini. Gua tidak meminta lu memilih area lagi.
+                      </p>
+                    ) : (
+                      <>
+                        <p className="mt-3 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
+                          Alamat ini dibuat sebelum integrasi Biteship, jadi Area ID belum tersimpan. Pencarian sudah diisi otomatis dari kecamatan/kota pada alamat lu. Pilih hasil yang cocok satu kali untuk menyimpan Area ID ke alamat ini.
+                        </p>
+                        <label htmlFor="biteship-area-search" className="mt-3 block text-xs font-semibold text-gray-700">
+                          Area tujuan yang cocok dengan alamat tersimpan
+                        </label>
+                        <input
+                          id="biteship-area-search"
+                          type="text"
+                          value={biteshipAreaQuery}
+                          onChange={(event) => setBiteshipAreaQuery(event.target.value)}
+                          placeholder="Nama kecamatan/kota terisi otomatis"
+                          className="mt-1 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm outline-none focus:border-primary-500 focus:ring-2 focus:ring-primary-100"
+                          autoComplete="off"
+                        />
+                        {loadingBiteshipAreas ? <p className="mt-2 text-xs text-gray-500">Mencari area berdasarkan alamat yang sudah tersimpan...</p> : null}
+                        {biteshipAreaError ? <p className="mt-2 text-xs text-red-600">{biteshipAreaError}</p> : null}
+                        {biteshipAreas.length > 0 ? (
+                          <div className="mt-2 max-h-56 overflow-y-auto rounded-lg border border-gray-200">
+                            {biteshipAreas.map((area) => (
+                              <button
+                                key={area.id}
+                                type="button"
+                                disabled={savingBiteshipArea}
+                                onClick={() => handleSelectBiteshipArea(area)}
+                                className="block w-full border-b border-gray-100 px-3 py-3 text-left last:border-b-0 hover:bg-gray-50 disabled:opacity-60"
+                              >
+                                <span className="block text-sm font-semibold text-gray-800">{area.name}</span>
+                                <span className="mt-1 block text-xs text-gray-500">
+                                  {[area.administrative_division_level_3_name, area.administrative_division_level_2_name, area.administrative_division_level_1_name, area.postal_code]
+                                    .filter(Boolean)
+                                    .join(', ')}
+                                </span>
+                              </button>
+                            ))}
+                          </div>
+                        ) : null}
+                        {savingBiteshipArea ? <p className="mt-2 text-xs text-gray-500">Menyimpan area ke alamat...</p> : null}
+                      </>
+                    )}
+                  </div>
+                ) : null}
+              </div>
             )}
 
-            {/* Billing Address - Only show for GUEST users */}
-            {!token && mode === 'guest' && (
-            <div className={`rounded-2xl border border-gray-200 bg-white p-6 shadow-sm ${isReadOnly ? 'pointer-events-none' : ''}`}>
-              <h2 className="text-lg font-black text-neutral-900">Billing Address</h2>
-              <p className="mt-1 text-sm text-gray-500">Alamat lengkap untuk pengiriman barang.</p>
-
-              <div className="mt-5 grid grid-cols-1 gap-4 md:grid-cols-2">
-              {/* Provinsi */}
-              <Input
-                label="Provinsi"
-                value={billing.provinsi}
-                onChange={(e) =>
-                  setBilling((current) => ({
-                    ...current,
-                    provinsi: e.target.value,
-                  }))
-                }
-                placeholder="Masukkan provinsi"
-                error={errors.provinsi}
-                required
-              />
-
-              {/* Kota */}
-              <Input
-                label="Kota / Kabupaten"
-                value={billing.kota}
-                onChange={(e) =>
-                  setBilling((current) => ({
-                    ...current,
-                    kota: e.target.value,
-                  }))
-                }
-                placeholder="Masukkan kota / kabupaten"
-                error={errors.kota}
-                required
-              />
-
-              {/* Kecamatan */}
-              <Input
-                label="Kecamatan"
-                value={billing.kecamatan}
-                onChange={(e) =>
-                  setBilling((current) => ({
-                    ...current,
-                    kecamatan: e.target.value,
-                  }))
-                }
-                placeholder="Masukkan kecamatan"
-                error={errors.kecamatan}
-                required
-              />
-
-              {/* Kelurahan */}
-              <Input
-                label="Kelurahan (Opsional)"
-                value={billing.kelurahan}
-                onChange={(e) =>
-                  setBilling((current) => ({
-                    ...current,
-                    kelurahan:
-                      e.target.value,
-                    latitude: '',
-                    longitude: '',
-                  }))
-                }
-                placeholder="Masukkan kelurahan"
-              />
-
-              {/* Kode Pos */}
-              <Input
-                label="Kode Pos"
-                value={billing.kode_pos}
-                onChange={(e) =>
-                  setBilling((current) => ({
-                    ...current,
-                    kode_pos: e.target.value,
-                  }))
-                }
-                placeholder="Masukkan kode pos"
-                error={errors.kode_pos}
-                required
-              />
-            </div>
-
-              <div className="mt-4 space-y-1">
-                <label htmlFor="alamat_lengkap" className="block text-sm font-medium text-gray-700">
-                  Alamat Lengkap
-                </label>
-                <textarea
-                  id="alamat_lengkap"
-                  value={billing.alamat_lengkap}
-                  onChange={(e) => {
-                    setBilling((c) => ({ ...c, alamat_lengkap: e.target.value }));
-                  }}
-                  rows={3}
-                  placeholder="Masukkan alamat lengkap"
-                  className={`w-full rounded-lg border px-3 py-2 outline-none focus:ring-2 focus:ring-primary-500 ${
-                    errors.alamat_lengkap ? 'border-red-500' : 'border-gray-300'
-                  }`}
-                />
-                {errors.alamat_lengkap ? <p className="text-sm text-red-500">{errors.alamat_lengkap}</p> : null}
-              </div>
-
-              {/* Latitude & Longitude fields (hidden, for data storage) */}
-              <div className="mt-4 grid grid-cols-1 gap-4 md:grid-cols-2">
-                <Input
-                  label="Latitude (Opsional)"
-                  value={billing.latitude}
-                  onChange={(e) => setBilling((c) => ({ ...c, latitude: e.target.value }))}
-                  placeholder="Contoh: -6.2088"
-                />
-                <Input
-                  label="Longitude (Opsional)"
-                  value={billing.longitude}
-                  onChange={(e) => setBilling((c) => ({ ...c, longitude: e.target.value }))}
-                  placeholder="Contoh: 106.8456"
-                />
-              </div>
-
-              {/* Map Component - NEW */}
-              {billingLocation ? (
-              <div className="mt-6">
-                <label className="block text-sm font-medium text-gray-700 mb-2">
-                  Lokasi Pengiriman
-                </label>
-
-                <div
-                  onClick={() =>
-                    setMapModalOpen(true)
-                  }
-                  className="cursor-pointer"
-                >
-                  <MapComponent
-                    location={billingLocation}
-                    onMapClick={() =>
-                      setMapModalOpen(true)
-                    }
-                  />
+            {/* ALAMAT PENGIRIMAN (BILLING ADDRESS FORM): GUEST USER */}
+            {!token && (
+              <div className={`rounded-2xl border border-gray-200 bg-white p-6 shadow-sm ${isReadOnly ? 'pointer-events-none' : ''}`}>
+                <div className="flex items-center justify-between">
+                  <div>
+                    <h2 className="text-lg font-black text-neutral-900">Alamat Pengiriman</h2>
+                    <p className="mt-1 text-sm text-gray-500">Alamat lengkap untuk pengiriman barang.</p>
+                  </div>
                 </div>
 
-                <p className="mt-2 text-xs text-gray-500">
-                  Klik peta untuk mengubah
-                  titik lokasi pengiriman.
-                </p>
+                <div className="mt-5 grid grid-cols-1 gap-4 md:grid-cols-2">
+                  <Input label="Provinsi" value={billing.provinsi} onChange={(e) => setBilling((current) => ({ ...current, provinsi: e.target.value, latitude: '', longitude: '' }))} placeholder="Masukkan provinsi" error={errors.provinsi} required />
+                  <Input label="Kota / Kabupaten" value={billing.kota} onChange={(e) => setBilling((current) => ({ ...current, kota: e.target.value, latitude: '', longitude: '' }))} placeholder="Masukkan kota / kabupaten" error={errors.kota} required />
+                  <Input label="Kecamatan" value={billing.kecamatan} onChange={(e) => setBilling((current) => ({ ...current, kecamatan: e.target.value, latitude: '', longitude: '' }))} placeholder="Masukkan kecamatan" error={errors.kecamatan} required />
+                  <Input label="Kelurahan (Opsional)" value={billing.kelurahan} onChange={(e) => setBilling((current) => ({ ...current, kelurahan: e.target.value, latitude: '', longitude: '' }))} placeholder="Masukkan kelurahan" />
+                  <Input label="Kode Pos" value={billing.kode_pos} onChange={(e) => setBilling((current) => ({ ...current, kode_pos: e.target.value, latitude: '', longitude: '' }))} placeholder="Masukkan kode pos" error={errors.kode_pos} required />
+                </div>
+
+                <div className="mt-4 space-y-1">
+                  <label htmlFor="alamat_lengkap" className="block text-sm font-medium text-gray-700">Alamat Lengkap</label>
+                  <textarea
+                    id="alamat_lengkap"
+                    value={billing.alamat_lengkap}
+                    onChange={(e) => setBilling((c) => ({ ...c, alamat_lengkap: e.target.value, latitude: '', longitude: '' }))}
+                    rows={3}
+                    placeholder="Masukkan alamat lengkap"
+                    className={`w-full rounded-lg border px-3 py-2 outline-none focus:ring-2 focus:ring-primary-500 ${errors.alamat_lengkap ? 'border-red-500' : 'border-gray-300'}`}
+                  />
+                  {errors.alamat_lengkap ? <p className="text-sm text-red-500">{errors.alamat_lengkap}</p> : null}
+                </div>
+
+                <div className="mt-4 grid grid-cols-1 gap-4 md:grid-cols-2">
+                  <Input label="Latitude (Opsional)" value={billing.latitude} onChange={(e) => setBilling((c) => ({ ...c, latitude: e.target.value }))} placeholder="Contoh: -6.2088" />
+                  <Input label="Longitude (Opsional)" value={billing.longitude} onChange={(e) => setBilling((c) => ({ ...c, longitude: e.target.value }))} placeholder="Contoh: 106.8456" />
+                </div>
+
+                {billingLocation ? (
+                  <div className="mt-6">
+                    <label className="block text-sm font-medium text-gray-700 mb-2">Lokasi Pengiriman</label>
+                    <div onClick={() => setMapModalOpen(true)} className="cursor-pointer">
+                      <MapComponent location={billingLocation} onMapClick={() => setMapModalOpen(true)} />
+                    </div>
+                    <p className="mt-2 text-xs text-gray-500">Klik peta untuk mengubah titik lokasi pengiriman.</p>
+                  </div>
+                ) : isAddressReady ? (
+                  <div className="mt-6 rounded-xl border border-blue-100 bg-blue-50 p-4">
+                    <p className="text-sm font-medium text-blue-800">{isGeocoding ? 'Sedang menentukan lokasi dari alamat...' : 'Lokasi peta belum ditemukan.'}</p>
+                  </div>
+                ) : null}
+
+                <MapModal
+                  isOpen={mapModalOpen}
+                  onClose={() => setMapModalOpen(false)}
+                  initialLocation={billingLocation}
+                  onSave={(location) => {
+                    setBilling((current) => ({ ...current, latitude: location.lat.toString(), longitude: location.lng.toString() }));
+                    setMapModalOpen(false);
+                  }}
+                />
               </div>
-            ) : isAddressReady ? (
-              <div className="mt-6 rounded-xl border border-blue-100 bg-blue-50 p-4">
-                <p className="text-sm font-medium text-blue-800">
-                  {isGeocoding
-                    ? 'Sedang menentukan lokasi dari alamat...'
-                    : 'Lokasi peta belum ditemukan.'}
-                </p>
-
-                <p className="mt-1 text-xs text-blue-700">
-                  Sistem akan menampilkan peta
-                  setelah koordinat alamat berhasil
-                  ditemukan.
-                </p>
-              </div>
-            ) : null}
-
-            {/* Map Modal */}
-            <MapModal
-            isOpen={mapModalOpen}
-            onClose={() =>
-              setMapModalOpen(false)
-            }
-            initialLocation={billingLocation}
-            onSave={(location) => {
-              setBilling((current) => ({
-                ...current,
-
-                /**
-                 * MAP HANYA BOLEH MENGUBAH
-                 * latitude + longitude.
-                 *
-                 * Semua data alamat resmi
-                 * dibiarkan utuh.
-                 */
-                latitude:
-                  location.lat.toString(),
-
-                longitude:
-                  location.lng.toString(),
-              }));
-
-              setMapModalOpen(false);
-            }}
-          />
-            </div>
             )}
 
+            {/* METODE PENGIRIMAN */}
             <div className={`rounded-2xl border border-gray-200 bg-white p-6 shadow-sm ${isReadOnly ? 'pointer-events-none' : ''}`}>
               <h2 className="text-lg font-black text-neutral-900">Shipping Method</h2>
-
               <div className="mt-4 grid grid-cols-1 gap-4 md:grid-cols-2">
-                <button
-                  type="button"
-                  onClick={() => setShippingType('regular')}
-                  className={`rounded-2xl border p-4 text-left transition ${
-                    shippingType === 'regular' ? 'border-primary-500 bg-primary-50' : 'border-gray-200 hover:border-primary-200'
-                  }`}
-                >
+                <button type="button" onClick={() => setShippingType('regular')} className={`rounded-2xl border p-4 text-left transition ${shippingType === 'regular' ? 'border-primary-500 bg-primary-50' : 'border-gray-200 hover:border-primary-200'}`}>
                   <p className="text-sm font-bold text-neutral-900">Reguler</p>
                   <p className="mt-1 text-xs text-gray-500">Pilih ekspedisi reguler</p>
                 </button>
-                <button
-                  type="button"
-                  onClick={() => setShippingType('express')}
-                  className={`rounded-2xl border p-4 text-left transition ${
-                    shippingType === 'express' ? 'border-primary-500 bg-primary-50' : 'border-gray-200 hover:border-primary-200'
-                  }`}
-                >
+                <button type="button" onClick={() => setShippingType('express')} className={`rounded-2xl border p-4 text-left transition ${shippingType === 'express' ? 'border-primary-500 bg-primary-50' : 'border-gray-200 hover:border-primary-200'}`}>
                   <p className="text-sm font-bold text-neutral-900">Express</p>
                   <p className="mt-1 text-xs text-gray-500">≤50 KM: Sopir Toko • &gt;50 KM: ekspedisi express</p>
                 </button>
               </div>
 
-              <div className="mt-5">
-                <Input
-                  label="Perkiraan Jarak (KM)"
-                  type="number"
-                  value={String(jarakKm)}
-                  onChange={(e) => setJarakKm(Number(e.target.value))}
-                  placeholder="Contoh: 10"
-                />
-              </div>
-
-              {shippingType === 'regular' ? (
-                <div className="mt-5 space-y-3">
-                  {regularOptions.map((item) => (
-                    <label
-                      key={item.key}
-                      className={`flex cursor-pointer items-start gap-3 rounded-2xl border p-4 transition ${
-                        regularOption === item.key ? 'border-primary-500 bg-primary-50' : 'border-gray-200 hover:border-primary-200'
-                      }`}
-                    >
-                      <input
-                        type="radio"
-                        name="regular-option"
-                        checked={regularOption === item.key}
-                        onChange={() => setRegularOption(item.key)}
-                        className="mt-1 h-5 w-5 accent-primary-600"
-                      />
-                      <div className="min-w-0 flex-1">
-                        <p className="text-sm font-black text-neutral-900">{item.title}</p>
-                        <p className="mt-1 text-xs text-gray-500">{item.estimasi}</p>
-                      </div>
-                      <p className="text-sm font-black text-neutral-900">{formatRupiah(item.ongkir)}</p>
-                    </label>
-                  ))}
-                </div>
-              ) : jarakKm <= 50 ? (
-                <div className="mt-5 rounded-2xl border border-green-200 bg-green-50 p-4">
-                  <p className="text-sm font-black text-neutral-900">Sopir Toko</p>
-                  <p className="mt-1 text-xs text-gray-600">Pengiriman oleh tim toko untuk jarak ≤ 50 KM.</p>
-                  <p className="mt-2 text-sm font-black text-neutral-900">{formatRupiah(0)}</p>
+              {/* Jarak KM: Manual input hanya untuk Guest, Auto dari API untuk authenticated users */}
+              {!token ? (
+                <div className="mt-5">
+                  <Input
+                    label="Perkiraan Jarak (KM)"
+                    type="number"
+                    value={jarakKm === null ? '' : String(jarakKm)}
+                    onChange={(e) => setJarakKm(e.target.value === '' ? null : Number(e.target.value))}
+                    placeholder="Contoh: 10"
+                  />
+                  <p className="mt-1 text-xs text-gray-500">
+                    Untuk guest: masukkan perkiraan jarak dari toko. Login untuk perhitungan otomatis.
+                  </p>
                 </div>
               ) : (
+                <div className="mt-5">
+                  <div className="rounded-xl border border-gray-200 bg-gray-50 p-4">
+                    <div className="flex items-center justify-between">
+                      <div>
+                        <p className="text-sm font-semibold text-gray-700">Jarak Pengiriman</p>
+                        <p className="mt-1 text-xs text-gray-500">
+                          {loadingCODVerification
+                            ? 'Menghitung jarak dari lokasi Anda...'
+                            : jarakKm === null
+                              ? 'Jarak belum dihitung'
+                              : `${jarakKm.toFixed(1)} KM dari toko`}
+                        </p>
+                      </div>
+                      {loadingCODVerification ? (
+                        <div className="h-5 w-5 animate-spin rounded-full border-2 border-primary-600 border-t-transparent" />
+                      ) : codVerificationVerified ? (
+                        <div className="flex items-center gap-1 text-green-600">
+                          <svg className="h-5 w-5" fill="currentColor" viewBox="0 0 20 20">
+                            <path fillRule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zm3.707-9.293a1 1 0 00-1.414-1.414L9 10.586 7.707 9.293a1 1 0 00-1.414 1.414l2 2a1 1 0 001.414 0l4-4z" clipRule="evenodd" />
+                          </svg>
+                          <span className="text-xs font-semibold">Terverifikasi</span>
+                        </div>
+                      ) : (
+                        <span className="text-xs font-semibold text-amber-700">Belum diverifikasi</span>
+                      )}
+                    </div>
+                    {codVerificationError && (
+                      <div className="mt-3 rounded-lg border border-orange-200 bg-orange-50 p-3">
+                        <p className="text-xs text-orange-700">{codVerificationError}</p>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              )}
+
+              {loadingBiteship ? (
+                <div className="mt-5 rounded-xl border border-blue-100 bg-blue-50 p-4 text-sm text-blue-800">
+                  Menghitung tarif pengiriman dari Biteship...
+                </div>
+              ) : null}
+
+              {biteshipError ? (
+                <div className="mt-5 rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-800">
+                  {biteshipError}
+                </div>
+              ) : null}
+
+              {shippingType === 'express' && jarakKm !== null && jarakKm <= 50 ? (
+                driverDeliveryAvailable ? (
+                  <div className="mt-5 rounded-2xl border border-green-200 bg-green-50 p-4">
+                    <p className="text-sm font-black text-neutral-900">Sopir Toko</p>
+                    <p className="mt-1 text-xs text-gray-600">Lokasi berhasil diverifikasi dan masuk radius pengiriman toko (≤ 50 KM).</p>
+                    <p className="mt-2 text-sm font-black text-neutral-900">{formatRupiah(0)}</p>
+                  </div>
+                ) : (
+                  <div className="mt-5 rounded-2xl border border-amber-200 bg-amber-50 p-4">
+                    <p className="text-sm font-bold text-amber-900">Verifikasi lokasi diperlukan</p>
+                    <p className="mt-1 text-xs text-amber-800">
+                      Opsi Sopir Toko gratis hanya tersedia jika backend berhasil memverifikasi koordinat alamat dan jaraknya tidak lebih dari 50 KM.
+                    </p>
+                    {loadingCODVerification ? <p className="mt-2 text-xs text-amber-800">Memverifikasi lokasi...</p> : null}
+                    {codVerificationError ? <p className="mt-2 text-xs text-red-700">{codVerificationError}</p> : null}
+                  </div>
+                )
+              ) : visibleBiteshipRates.length > 0 ? (
                 <div className="mt-5 space-y-3">
-                  {expressOptions.map((item) => (
+                  {visibleBiteshipRates.map((rate) => (
                     <label
-                      key={item.key}
-                      className={`flex cursor-pointer items-start gap-3 rounded-2xl border p-4 transition ${
-                        expressOption === item.key ? 'border-primary-500 bg-primary-50' : 'border-gray-200 hover:border-primary-200'
-                      }`}
+                      key={rate.id}
+                      className={`flex cursor-pointer items-start gap-3 rounded-2xl border p-4 transition ${selectedBiteshipRate?.id === rate.id ? 'border-primary-500 bg-primary-50' : 'border-gray-200 hover:border-primary-200'}`}
                     >
                       <input
                         type="radio"
-                        name="express-option"
-                        checked={expressOption === item.key}
-                        onChange={() => setExpressOption(item.key)}
+                        name="biteship-rate"
+                        checked={selectedBiteshipRate?.id === rate.id}
+                        onChange={() => setSelectedBiteshipRateId(rate.id)}
                         className="mt-1 h-5 w-5 accent-primary-600"
                       />
                       <div className="min-w-0 flex-1">
-                        <p className="text-sm font-black text-neutral-900">{item.title}</p>
-                        <p className="mt-1 text-xs text-gray-500">{item.estimasi}</p>
+                        <p className="text-sm font-black text-neutral-900">{rate.courier_name} {rate.courier_service_name}</p>
+                        <p className="mt-1 text-xs text-gray-500">Estimasi {rate.duration}</p>
                       </div>
-                      <p className="text-sm font-black text-neutral-900">{formatRupiah(item.ongkir)}</p>
+                      <p className="whitespace-nowrap text-sm font-black text-neutral-900">{formatRupiah(rate.price)}</p>
                     </label>
                   ))}
                 </div>
-              )}
-            </div>
-
-            <div className={`rounded-2xl border border-gray-200 bg-white p-6 shadow-sm ${isReadOnly ? 'pointer-events-none' : ''}`}>
-              <h2 className="text-lg font-black text-neutral-900">Payment Method</h2>
-              <div className="mt-4 grid grid-cols-1 gap-3 md:grid-cols-2">
-                <button
-                  type="button"
-                  onClick={() => setPaymentMethod('va')}
-                  className={`rounded-2xl border p-4 text-left transition ${
-                    paymentMethod === 'va' ? 'border-primary-500 bg-primary-50' : 'border-gray-200 hover:border-primary-200'
-                  }`}
-                >
-                  <p className="text-sm font-bold text-neutral-900">Virtual Account</p>
-                  <p className="mt-1 text-xs text-gray-500">BCA / BNI / BRI / Mandiri / Permata</p>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setPaymentMethod('cod')}
-                  disabled={!codAvailable}
-                  className={`rounded-2xl border p-4 text-left transition disabled:cursor-not-allowed disabled:opacity-60 ${
-                    paymentMethod === 'cod' ? 'border-primary-500 bg-primary-50' : 'border-gray-200 hover:border-primary-200'
-                  }`}
-                >
-                  <p className="text-sm font-bold text-neutral-900">COD</p>
-                  <p className="mt-1 text-xs text-gray-500">Hanya untuk jarak ≤ 50 KM &amp; Sopir Toko</p>
-                </button>
-              </div>
-
-              {paymentMethod === 'va' ? (
-                <div className="mt-5 space-y-2">
-                  <label className="block text-sm font-semibold text-gray-700">Bank Virtual Account</label>
-                  <select
-                    value={vaBank}
-                    onChange={(e) => setVaBank(e.target.value as any)}
-                    className="h-12 w-full rounded-xl border border-gray-300 bg-white px-3 text-sm font-semibold text-neutral-900 outline-none focus:ring-2 focus:ring-primary-500"
-                  >
-                    <option value="BCA VA">BCA VA</option>
-                    <option value="BNI VA">BNI VA</option>
-                    <option value="BRI VA">BRI VA</option>
-                    <option value="Mandiri VA">Mandiri VA</option>
-                    <option value="Permata VA">Permata VA</option>
-                  </select>
-                  <p className="text-xs text-gray-500">Simulasi frontend. Nanti backend/Midtrans akan membuat nomor VA sesuai bank.</p>
+              ) : !loadingBiteship && !biteshipError ? (
+                <div className="mt-5 rounded-xl border border-gray-200 bg-gray-50 p-4 text-sm text-gray-600">
+                  {token
+                    ? shippingType === 'express'
+                      ? 'Biteship tidak mengembalikan layanan yang teridentifikasi sebagai express untuk area ini. Pilih Reguler atau coba area tujuan lain.'
+                      : 'Belum ada tarif reguler yang tersedia untuk alamat dan produk ini.'
+                    : 'Login dan pilih alamat tersimpan dengan Area ID Biteship untuk mengambil tarif pengiriman asli.'}
                 </div>
               ) : null}
             </div>
 
+            {/* PAYMENT METHOD */}
+            <div className={`rounded-2xl border border-gray-200 bg-white p-6 shadow-sm ${isReadOnly ? 'pointer-events-none' : ''}`}>
+              <h2 className="text-lg font-black text-neutral-900">Payment Method</h2>
+              <p className="mt-1 text-sm text-gray-500">Pilih metode pembayaran untuk pesanan Anda.</p>
+
+              <div className="mt-4">
+                <div className="w-full rounded-2xl border border-primary-500 bg-primary-50 p-4 text-left">
+                  <div className="flex items-start gap-3">
+                    <input
+                      type="radio"
+                      name="payment-method"
+                      checked
+                      readOnly
+                      aria-label="Pembayaran Online (Midtrans)"
+                      className="mt-1 h-5 w-5 accent-primary-600"
+                    />
+                    <div className="flex-1">
+                      <p className="text-sm font-bold text-neutral-900">Pembayaran Online (Midtrans)</p>
+                      <p className="mt-1 text-xs text-gray-500">
+                        Virtual Account, E-Wallet, Kartu Kredit/Debit, dan lainnya.
+                      </p>
+                      <p className="mt-2 text-xs text-gray-600 font-medium">
+                        Pilihan bank dan metode pembayaran akan ditampilkan di halaman pembayaran.
+                      </p>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              {/* Info untuk Guest tentang keterbatasan perhitungan jarak */}
+              {!token && (
+                <div className="mt-4 rounded-xl border border-blue-100 bg-blue-50 p-4">
+                  <div className="flex gap-2">
+                    <svg className="h-5 w-5 flex-shrink-0 text-blue-600" fill="currentColor" viewBox="0 0 20 20">
+                      <path fillRule="evenodd" d="M18 10a8 8 0 11-16 0 8 8 0 0116 0zm-7-4a1 1 0 11-2 0 1 1 0 012 0zM9 9a1 1 0 000 2v3a1 1 0 001 1h1a1 1 0 100-2v-3a1 1 0 00-1-1H9z" clipRule="evenodd" />
+                    </svg>
+                    <div className="flex-1">
+                      <p className="text-xs font-semibold text-blue-800">Mode Guest</p>
+                      <p className="mt-1 text-xs text-blue-700">
+                        Perhitungan jarak dilakukan secara manual. Login untuk mendapatkan perhitungan jarak pengiriman otomatis.
+                      </p>
+                    </div>
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {/* VOUCHER */}
             <div className={`rounded-2xl border border-gray-200 bg-white p-6 shadow-sm ${isReadOnly ? 'pointer-events-none' : ''}`}>
               <div className="flex items-start justify-between gap-4">
                 <div>
@@ -969,42 +1301,26 @@ export default function HalamanCheckout() {
                 </div>
                 {!token ? (
                   <div className="rounded-lg bg-orange-50 px-3 py-2 text-right">
-                    <svg className="h-5 w-5 text-orange-600 mx-auto mb-1" fill="currentColor" viewBox="0 0 24 24" aria-hidden="true">
-                      <path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm1 15h-2v-2h2v2zm0-4h-2V7h2v6z" />
-                    </svg>
+                    <svg className="h-5 w-5 text-orange-600 mx-auto mb-1" fill="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm1 15h-2v-2h2v2zm0-4h-2V7h2v6z" /></svg>
                     <p className="text-xs text-orange-700 font-medium">Login/Register untuk voucher</p>
                   </div>
                 ) : null}
               </div>
               <div className="mt-4 flex flex-col gap-3 sm:flex-row">
-                <Input
-                  label="Kode Voucher"
-                  value={voucherCode}
-                  onChange={(e) => setVoucherCode(e.target.value)}
-                  placeholder="Contoh: CPHEMAT"
-                />
-                <Button type="button" onClick={applyVoucher} className="sm:mt-[26px] sm:w-auto">
-                  Gunakan
-                </Button>
+                <Input label="Kode Voucher" value={voucherCode} onChange={(e) => setVoucherCode(e.target.value)} placeholder="Contoh: CPHEMAT" />
+                <Button type="button" onClick={applyVoucher} className="sm:mt-[26px] sm:w-auto">Gunakan</Button>
               </div>
-              
-              {/* Voucher error message - directly below button */}
+
               {voucherError ? (
-                <div className="mt-3 rounded-lg border border-red-200 bg-red-50 px-4 py-3">
-                  <p className="text-sm font-semibold text-red-700">✗ {voucherError}</p>
-                </div>
+                <div className="mt-3 rounded-lg border border-red-200 bg-red-50 px-4 py-3"><p className="text-sm font-semibold text-red-700">✗ {voucherError}</p></div>
               ) : null}
-              
-              {/* Voucher success message */}
+
               {voucherApplied ? (
-                <div className="mt-3 rounded-lg border border-green-200 bg-green-50 px-4 py-3">
-                  <p className="text-sm font-semibold text-green-700">
-                    ✓ Voucher {voucherApplied.code} aktif • Potongan {formatRupiah(voucherApplied.potongan)}
-                  </p>
-                </div>
+                <div className="mt-3 rounded-lg border border-green-200 bg-green-50 px-4 py-3"><p className="text-sm font-semibold text-green-700">✓ Voucher {voucherApplied.code} aktif • Potongan {formatRupiah(voucherApplied.potongan)}</p></div>
               ) : null}
             </div>
 
+            {/* PRODUCT LIST */}
             <div className="rounded-2xl border border-gray-200 bg-white p-6 shadow-sm">
               <h2 className="text-lg font-black text-neutral-900">Produk</h2>
               <div className="mt-5 space-y-4">
@@ -1038,6 +1354,7 @@ export default function HalamanCheckout() {
           ) : null}
         </div>
 
+        {/* SUMMARY PESANAN (Kanan) */}
         <div className="lg:col-span-1">
           <div className="bg-white rounded-xl shadow-md p-6 sticky top-24 lg:top-32 max-h-[calc(100vh-6rem)] lg:max-h-[calc(100vh-8rem)] overflow-y-auto border border-gray-200 z-20">
             <h3 className="font-bold text-gray-800 text-lg mb-4">Ringkasan Pesanan</h3>
@@ -1069,15 +1386,24 @@ export default function HalamanCheckout() {
             <Button
               className="w-full"
               isLoading={isSubmitting}
-              disabled={isSubmitting || !isContinueEnabled || !codAvailable && paymentMethod === 'cod'}
+              disabled={isSubmitting || !isContinueEnabled}
               onClick={handleContinuePayment}
             >
               Lanjut Pembayaran
             </Button>
+
+            {/* Dinamis Render Error Checkout berdasarkan errors array */}
             {isInteractive && Object.keys(errors).length > 0 ? (
-              <p className="mt-3 text-xs text-red-600">Lengkapi data penerima dan billing address sebelum lanjut.</p>
+              <p className="mt-3 text-xs text-red-600">
+                {errors.jarak
+                  ? errors.jarak
+                  : 'Lengkapi data penerima dan alamat pengiriman sebelum lanjut.'}
+              </p>
             ) : null}
             {!token && mode !== 'guest' ? <p className="mt-3 text-xs text-gray-500">Pilih Guest untuk mengaktifkan form checkout.</p> : null}
+            {!token && mode === 'guest' ? (
+              <p className="mt-3 text-xs text-amber-700">Dokumentasi backend saat ini menandai endpoint ongkir dan checkout sebagai protected. Login diperlukan untuk mengambil tarif Biteship dan menyelesaikan checkout melalui API yang tersedia.</p>
+            ) : null}
           </div>
         </div>
       </div>

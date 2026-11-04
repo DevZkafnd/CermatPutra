@@ -7,19 +7,159 @@ import DataTable, { type ColumnDef } from '@/components/admin/common/DataTable';
 import Pagination from '@/components/admin/common/Pagination';
 import StatusBadge from '@/components/admin/common/StatusBadge';
 import ConfirmModal from '@/components/admin/common/ConfirmModal';
-import IntegrationNote from '@/components/admin/common/IntegrationNote';
 import TableSkeleton from '@/components/admin/common/TableSkeleton';
 import Button from '@/components/common/Button';
 import Input from '@/components/common/Input';
 import ProductFormModal from '@/components/admin/produk/ProductFormModal';
 import ProductDetailModal from '@/components/admin/produk/ProductDetailModal';
-import { ADMIN_STORAGE_KEYS, dummyProducts, formatCurrencyID, formatDateID, loadFromStorage, saveToStorage } from '@/lib/data/adminDummyData';
+import { formatCurrencyID, formatDateID } from '@/lib/data/adminDummyData';
 import { AdminProduk } from '@/types/admin.types';
+import apiClient from '@/lib/api';
+
+const BASE_URL = (apiClient.defaults.baseURL || 'http://localhost:3001/api/v1').replace(/\/+$/, '');
+
+// Normalisasi respons GET /produk dan field produk sesuai kontrak API backend.
+type BackendProductPagination = {
+  total?: number | string;
+  halaman?: number | string;
+  batas?: number | string;
+  total_halaman?: number | string;
+  totalPages?: number | string;
+  last_page?: number | string;
+};
+
+type ParsedBackendProducts = {
+  products: any[];
+  pagination?: BackendProductPagination;
+};
+
+function parseBackendProductResponse(payload: unknown): ParsedBackendProducts {
+  if (Array.isArray(payload)) return { products: payload };
+
+  const productArrayKeys = new Set([
+    'produk', 'products', 'product', 'items', 'results', 'result', 'records',
+    'content', 'rows', 'list', 'daftarproduk', 'productlist',
+  ]);
+  const wrapperKeys = ['data', 'result', 'response', 'payload', 'body'];
+  const visited = new Set<object>();
+
+  const looksLikeProductList = (value: unknown): value is any[] =>
+    Array.isArray(value) && value.length > 0 && value.every((entry) => {
+      if (!entry || typeof entry !== 'object') return false;
+      const item = entry as Record<string, unknown>;
+      return (typeof item.nama === 'string' || typeof item.name === 'string') &&
+        ('harga' in item || 'price' in item || 'stok' in item || 'stock' in item || 'slug' in item);
+    });
+
+  const search = (value: unknown, inheritedPagination?: BackendProductPagination, depth = 0, allowDirectArray = false): ParsedBackendProducts | null => {
+    if (Array.isArray(value)) return allowDirectArray ? { products: value, pagination: inheritedPagination } : null;
+    if (!value || typeof value !== 'object' || depth > 6 || visited.has(value as object)) return null;
+    visited.add(value as object);
+
+    const record = value as Record<string, any>;
+    const candidatePagination = record.pagination ?? record.meta ?? record.pageInfo ?? record.page_info;
+    const pagination = candidatePagination && typeof candidatePagination === 'object' && !Array.isArray(candidatePagination)
+      ? candidatePagination as BackendProductPagination
+      : inheritedPagination;
+
+    for (const [key, candidate] of Object.entries(record)) {
+      const normalizedKey = key.toLowerCase().replace(/[_\s-]/g, '');
+      if (productArrayKeys.has(normalizedKey) && Array.isArray(candidate)) {
+        return { products: candidate, pagination };
+      }
+    }
+
+    for (const key of wrapperKeys) {
+      const nested = record[key];
+      if (nested && typeof nested === 'object') {
+        const parsed = search(nested, pagination, depth + 1, true);
+        if (parsed) return { ...parsed, pagination: parsed.pagination ?? pagination };
+      }
+    }
+
+    for (const candidate of Object.values(record)) {
+      if (looksLikeProductList(candidate)) return { products: candidate, pagination };
+    }
+    for (const [key, nested] of Object.entries(record)) {
+      if (['pagination', 'meta', 'pageinfo', 'page_info'].includes(key.toLowerCase())) continue;
+      if (nested && typeof nested === 'object') {
+        const parsed = search(nested, pagination, depth + 1);
+        if (parsed) return { ...parsed, pagination: parsed.pagination ?? pagination };
+      }
+    }
+    return null;
+  };
+
+  if (!payload || typeof payload !== 'object') {
+    throw new Error(`Respons GET /produk tidak dikenali (tipe: ${typeof payload}).`);
+  }
+
+  const root = payload as Record<string, any>;
+  if (String(root.status ?? '').toLowerCase() === 'error') {
+    throw new Error(typeof root.message === 'string' ? root.message : 'Backend mengembalikan status error saat mengambil produk.');
+  }
+
+  const parsed = search(payload, undefined, 0, true);
+  if (parsed) return parsed;
+
+  const rootKeys = Object.keys(root).join(', ') || '(kosong)';
+  const dataKeys = root.data && typeof root.data === 'object' && !Array.isArray(root.data)
+    ? Object.keys(root.data).join(', ') || '(kosong)'
+    : Array.isArray(root.data) ? 'data berupa array' : '(tidak ada objek data)';
+  throw new Error(`Struktur respons GET /produk tidak dikenali. Key respons: ${rootKeys}. Key data: ${dataKeys}. Periksa tab Network > Response.`);
+}
+
+const mapBackendToAdminProduk = (item: any): AdminProduk => {
+  const category = item.kategori;
+  const isActive = typeof item.is_aktif === 'boolean'
+    ? item.is_aktif
+    : !['INACTIVE', 'NONAKTIF', 'NON-AKTIF', 'FALSE', '0'].includes(String(item.status ?? '').toUpperCase());
+
+  return {
+    id: String(item.id ?? ''),
+    nama: String(item.nama ?? item.name ?? ''),
+    // API yang terdokumentasi menggunakan slug, bukan field sku. Tampilkan slug sebagai identitas alternatif.
+    sku: String(item.sku ?? item.slug ?? ''),
+    kategori: typeof category === 'string' ? category : String(category?.nama ?? ''),
+    harga: Number(item.harga ?? item.price) || 0,
+    stock: Math.max(0, Number(item.stok ?? item.stock) || 0),
+    status: isActive ? 'ACTIVE' : 'INACTIVE',
+    deskripsi: String(item.deskripsi ?? item.description ?? ''),
+    thumbnail_url: item.gambar_url ?? item.thumbnail_url ?? item.thumbnail ?? null,
+    dibuat_pada: String(item.dibuat_pada ?? item.createdAt ?? item.created_at ?? ''),
+  };
+};
+
+const PRODUCT_PAGE_SIZE = 20;
+
+async function fetchAllBackendProducts(): Promise<any[]> {
+  const requestPage = async (page: number, pageSize: number) => {
+    const response = await apiClient.get('/produk', {
+      params: { halaman: page, batas: pageSize },
+      headers: { 'Cache-Control': 'no-cache, no-store, max-age=0', Pragma: 'no-cache' },
+    });
+    return parseBackendProductResponse(response.data);
+  };
+
+  const firstPage = await requestPage(1, PRODUCT_PAGE_SIZE);
+  const allProducts = [...firstPage.products];
+  const pageCountValue = Number(firstPage.pagination?.total_halaman ?? firstPage.pagination?.totalPages ?? firstPage.pagination?.last_page ?? 1);
+  const pageCount = Number.isFinite(pageCountValue) && pageCountValue > 1 ? Math.floor(pageCountValue) : 1;
+  const pageSizeValue = Number(firstPage.pagination?.batas ?? PRODUCT_PAGE_SIZE);
+  const pageSize = Number.isFinite(pageSizeValue) && pageSizeValue > 0 ? Math.floor(pageSizeValue) : PRODUCT_PAGE_SIZE;
+
+  for (let page = 2; page <= pageCount; page += 1) {
+    const nextPage = await requestPage(page, pageSize);
+    allProducts.push(...nextPage.products);
+  }
+
+  return allProducts;
+};
 
 export default function AdminProdukPage() {
   const [loading, setLoading] = useState(true);
-  const [hydrated, setHydrated] = useState(false);
-  const [items, setItems] = useState<AdminProduk[]>(dummyProducts);
+  const [items, setItems] = useState<AdminProduk[]>([]);
+  const [fetchError, setFetchError] = useState('');
   const [keyword, setKeyword] = useState('');
   const [statusFilter, setStatusFilter] = useState<'ALL' | 'ACTIVE' | 'INACTIVE'>('ALL');
   const [halaman, setHalaman] = useState(1);
@@ -28,17 +168,25 @@ export default function AdminProdukPage() {
   const [formInitial, setFormInitial] = useState<Omit<AdminProduk, 'dibuat_pada'> | null>(null);
   const [detailItem, setDetailItem] = useState<AdminProduk | null>(null);
 
-  useEffect(() => {
-    const saved = loadFromStorage<AdminProduk[]>(ADMIN_STORAGE_KEYS.products, dummyProducts);
-    setItems(saved);
-    setHydrated(true);
-    window.setTimeout(() => setLoading(false), 280);
-  }, []);
+  // GET produk mengikuti respons backend: { data: { produk: [], pagination: {} } }.
+  const fetchProducts = async () => {
+    setLoading(true);
+    setFetchError('');
+    try {
+      const rawProducts = await fetchAllBackendProducts();
+      setItems(rawProducts.map(mapBackendToAdminProduk));
+    } catch (error) {
+      console.error('Gagal mengambil data produk dari API:', error);
+      setFetchError(error instanceof Error ? error.message : 'Gagal mengambil data produk dari backend.');
+      setItems([]);
+    } finally {
+      setLoading(false);
+    }
+  };
 
   useEffect(() => {
-    if (!hydrated) return;
-    saveToStorage(ADMIN_STORAGE_KEYS.products, items);
-  }, [items, hydrated]);
+    fetchProducts();
+  }, []);
 
   const filtered = useMemo(() => {
     const q = keyword.trim().toLowerCase();
@@ -69,12 +217,12 @@ export default function AdminProdukPage() {
         ),
       },
       { header: 'Nama Produk', className: 'min-w-[240px]', cell: (row) => <p className="font-bold text-neutral-900">{row.nama}</p> },
-      { header: 'SKU', className: 'min-w-[140px] whitespace-nowrap', cell: (row) => <span className="font-semibold text-gray-600">{row.sku}</span> },
+      { header: 'SKU / Slug', className: 'min-w-[140px] whitespace-nowrap', cell: (row) => <span className="font-semibold text-gray-600">{row.sku || '—'}</span> },
       { header: 'Kategori', className: 'min-w-[140px] whitespace-nowrap', cell: (row) => <span className="font-semibold text-gray-600">{row.kategori}</span> },
       { header: 'Harga', className: 'min-w-[160px] whitespace-nowrap', cell: (row) => <span className="font-black text-primary-600">{formatCurrencyID(row.harga)}</span> },
       { header: 'Stock', className: 'min-w-[110px] whitespace-nowrap', cell: (row) => <span className="font-bold text-gray-700">{row.stock}</span> },
       { header: 'Status', className: 'min-w-[140px] whitespace-nowrap', cell: (row) => <StatusBadge value={row.status} /> },
-      { header: 'Dibuat', className: 'min-w-[140px] whitespace-nowrap', cell: (row) => <span className="font-semibold text-gray-600">{formatDateID(row.dibuat_pada)}</span> },
+      { header: 'Dibuat', className: 'min-w-[140px] whitespace-nowrap', cell: (row) => <span className="font-semibold text-gray-600">{row.dibuat_pada ? formatDateID(row.dibuat_pada) : '—'}</span> },
       {
         header: 'Aksi',
         className: 'min-w-[240px] whitespace-nowrap',
@@ -107,8 +255,7 @@ export default function AdminProdukPage() {
         <div className="flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
           <div>
             <p className="text-xs font-bold uppercase tracking-[0.25em] text-gray-500">Produk</p>
-            <p className="mt-2 text-sm font-semibold text-gray-600">UI only (dummy). Siap untuk integrasi API Produk nantinya.</p>
-            <IntegrationNote text="TODO: Integrasi API Produk" />
+            <p className="mt-2 text-sm font-semibold text-gray-600">Kelola katalog dan informasi produk e-commerce Cermat Putra.</p>
           </div>
           <div className="flex flex-col gap-3 sm:flex-row sm:items-end">
             <Input
@@ -152,17 +299,27 @@ export default function AdminProdukPage() {
         </div>
       </div>
 
+      {fetchError ? (
+        <div role="alert" className="mt-6 rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-700">
+          <p className="font-bold">Produk gagal dimuat</p>
+          <p className="mt-1">{fetchError}</p>
+          <p className="mt-1">Periksa endpoint dan struktur respons di DevTools → Network → GET /produk → Response.</p>
+          <button type="button" onClick={fetchProducts} className="mt-3 rounded-lg border border-red-300 px-3 py-2 text-xs font-bold hover:bg-red-100">Coba lagi</button>
+        </div>
+      ) : null}
+
       <div className="mt-6 space-y-4">
         {loading ? (
           <TableSkeleton rows={8} columns={8} />
         ) : (
           <>
-            <DataTable columns={columns} data={paged} emptyText="Belum ada produk." />
+            <DataTable columns={columns} data={paged} emptyText={fetchError ? "Gagal memuat produk." : "Belum ada produk."} />
             <Pagination halaman={halaman} totalHalaman={totalHalaman} onChange={setHalaman} />
           </>
         )}
       </div>
 
+      {/* Modal Hapus Produk via DELETE /produk/:id */}
       <ConfirmModal
         open={Boolean(confirmDelete)}
         title="Apakah Anda yakin ingin menghapus produk ini?"
@@ -170,14 +327,32 @@ export default function AdminProdukPage() {
         danger
         confirmLabel="Ya, Hapus"
         onClose={() => setConfirmDelete(null)}
-        onConfirm={() => {
+        onConfirm={async () => {
           if (!confirmDelete) return;
-          setItems((current) => current.filter((item) => item.id !== confirmDelete.id));
-          setDetailItem((current) => (current?.id === confirmDelete.id ? null : current));
-          setConfirmDelete(null);
+          const token = typeof window !== 'undefined' ? localStorage.getItem('token') : null;
+          try {
+            const res = await fetch(`${BASE_URL}/produk/${confirmDelete.id}`, {
+              method: 'DELETE',
+              headers: {
+                ...(token ? { Authorization: `Bearer ${token}` } : {}),
+              },
+            });
+
+            if (res.ok) {
+              setItems((current) => current.filter((item) => item.id !== confirmDelete.id));
+              setDetailItem((current) => (current?.id === confirmDelete.id ? null : current));
+            } else {
+              alert('Gagal menghapus produk.');
+            }
+          } catch (error) {
+            console.error('Error deleting product:', error);
+          } finally {
+            setConfirmDelete(null);
+          }
         }}
       />
 
+      {/* Modal Tambah/Edit Produk via POST /produk atau PUT /produk/:id */}
       <ProductFormModal
         open={formOpen}
         initial={formInitial}
@@ -185,20 +360,48 @@ export default function AdminProdukPage() {
           setFormOpen(false);
           setFormInitial(null);
         }}
-        onSubmit={(data) => {
-          setItems((current) => {
-            if (!data.id) {
-              const nextId = String(Math.max(...current.map((x) => Number(x.id)), 0) + 1);
-              const newItem: AdminProduk = { ...data, id: nextId, dibuat_pada: new Date().toISOString() };
-              return [newItem, ...current];
+        onSubmit={async (data) => {
+          const token = typeof window !== 'undefined' ? localStorage.getItem('token') : null;
+          const isEdit = Boolean(data.id);
+          const url = isEdit ? `${BASE_URL}/produk/${data.id}` : `${BASE_URL}/produk`;
+          const method = isEdit ? 'PUT' : 'POST';
+
+          const payload = {
+            nama: data.nama,
+            sku: data.sku,
+            kategori: data.kategori,
+            harga: Number(data.harga),
+            stock: Number(data.stock),
+            status: data.status,
+            deskripsi: data.deskripsi,
+            thumbnail: data.thumbnail_url,
+          };
+
+          try {
+            const res = await fetch(url, {
+              method,
+              headers: {
+                'Content-Type': 'application/json',
+                ...(token ? { Authorization: `Bearer ${token}` } : {}),
+              },
+              body: JSON.stringify(payload),
+            });
+
+            if (res.ok) {
+              await fetchProducts();
+            } else {
+              alert('Gagal menyimpan data produk.');
             }
-            return current.map((item) => (item.id === data.id ? { ...item, ...data } : item));
-          });
-          setFormOpen(false);
-          setFormInitial(null);
+          } catch (error) {
+            console.error('Error saving product:', error);
+          } finally {
+            setFormOpen(false);
+            setFormInitial(null);
+          }
         }}
       />
 
+      {/* Modal Detail Produk dengan Update via PUT /produk/:id */}
       <ProductDetailModal
         open={Boolean(detailItem)}
         item={detailItem}
@@ -207,10 +410,40 @@ export default function AdminProdukPage() {
           if (!detailItem) return;
           setConfirmDelete(detailItem);
         }}
-        onSave={(next) => {
-          setItems((current) => current.map((item) => (item.id === next.id ? { ...item, ...next } : item)));
-          setDetailItem((current) => (current?.id === next.id ? { ...current, ...next } : current));
-        }}
+        onSave={async (next) => {
+  const token = typeof window !== 'undefined' ? localStorage.getItem('token') : null;
+  const payload = {
+    nama: next.nama,
+    sku: next.sku,
+    kategori: next.kategori,
+    harga: Number(next.harga),
+    stock: Number(next.stock),
+    status: next.status,
+    deskripsi: next.deskripsi,
+    thumbnail: next.thumbnail_url,
+  };
+
+  try {
+    const res = await fetch(`${BASE_URL}/produk/${next.id}`, {
+      method: 'PUT',
+      headers: {
+        'Content-Type': 'application/json',
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      },
+      body: JSON.stringify(payload),
+    });
+
+    if (res.ok) {
+      await fetchProducts();
+      // Perbaikan: Gabungkan state lama agar 'dibuat_pada' tetap terisi
+      setDetailItem((prev) => (prev ? { ...prev, ...next } : null));
+    } else {
+      alert('Gagal memperbarui data produk.');
+    }
+  } catch (error) {
+    console.error('Error updating product:', error);
+  }
+}}
       />
     </AdminPage>
   );
