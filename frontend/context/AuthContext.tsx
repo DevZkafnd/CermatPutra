@@ -1,6 +1,6 @@
 'use client';
 
-import { createContext, useContext, useState, useEffect, ReactNode } from 'react';
+import { createContext, useContext, useState, useEffect, useCallback, ReactNode } from 'react';
 import { Pengguna, LoginData, RegisterData, AuthResponse } from '@/types/pengguna.types';
 import apiClient from '@/lib/api';
 
@@ -30,36 +30,47 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [pengguna, setPengguna] = useState<Pengguna | null>(null);
   const [token, setToken] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
+  const logout = useCallback(() => {
+  setToken(null);
+  setPengguna(null);
+  localStorage.removeItem('token');
+  localStorage.removeItem('pengguna');
+
+  if (typeof window !== 'undefined') {
+    window.location.href = '/';
+  }
+  }, []);
 
   // Fungsi buat nge-fetch profile asli dari backend pake token yang kesimpen
-  const fetchProfile = async (currentToken: string) => {
-    try {
-      // Pastiin interceptor Axios udah masukin Bearer Token
-      const res = await apiClient.get('/auth/profile');
-      if (res.data && res.data.data) {
-        setPengguna(res.data.data);
-        localStorage.setItem('pengguna', JSON.stringify(res.data.data));
-      }
-    } catch (err) {
-      console.error('Gagal narik profile, token mungkin expired:', err);
-      logout(); // Kalo gagal, bersihin sesi
-    }
-  };
+  // Fungsi untuk mengambil profil terbaru dari backend
+const fetchProfile = useCallback(async () => {
+  try {
+    const res = await apiClient.get('/auth/profile');
 
-  useEffect(() => {
+    if (res.data && res.data.data) {
+      setPengguna(res.data.data);
+      localStorage.setItem('pengguna', JSON.stringify(res.data.data));
+    }
+  } catch (err) {
+    console.error('Gagal narik profile, token mungkin expired:', err);
+    logout();
+  }
+}, [logout]);
+
+    useEffect(() => {
     const initAuth = async () => {
       const storedToken = localStorage.getItem('token');
 
       if (storedToken) {
         setToken(storedToken);
-        // Validasi token dengan narik profile terbaru dari DB
-        await fetchProfile(storedToken);
+        await fetchProfile();
       }
+
       setLoading(false);
     };
 
     initAuth();
-  }, []);
+  }, [fetchProfile]);
 
   const login = async (data: LoginData) => {
     try {
@@ -92,17 +103,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
     } catch (err: any) {
       throw new Error(err.response?.data?.message || 'Registrasi gagal, email mungkin sudah digunakan.');
-    }
-  };
-
-  const logout = () => {
-    setToken(null);
-    setPengguna(null);
-    localStorage.removeItem('token');
-    localStorage.removeItem('pengguna');
-    // Opsional: Redirect ke home setelah logout
-    if (typeof window !== 'undefined') {
-       window.location.href = '/';
     }
   };
 

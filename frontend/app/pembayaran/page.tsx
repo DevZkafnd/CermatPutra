@@ -1,6 +1,6 @@
 'use client';
 
-import { Suspense, useEffect, useState, useRef } from 'react';
+import { Suspense, useCallback, useEffect, useState, useRef } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import Script from 'next/script';
 import Link from 'next/link';
@@ -69,40 +69,41 @@ function PembayaranContent() {
   }, [id]);
 
   // Fetch order details
-  const fetchPesanan = async () => {
-    if (!id || id === 'undefined') {
-      setLoading(false);
-      setError('ID pesanan tidak valid atau tidak ditemukan.');
-      return;
+  // Fetch order details
+const fetchPesanan = useCallback(async () => {
+  if (!id || id === 'undefined') {
+    setLoading(false);
+    setError('ID pesanan tidak valid atau tidak ditemukan.');
+    return;
+  }
+
+  try {
+    setLoading(true);
+    const authToken = token || (typeof window !== 'undefined' ? localStorage.getItem('token') : '');
+
+    const res = await fetch(`http://localhost:3001/api/v1/pesanan/${id}`, {
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${authToken}`,
+      },
+    });
+
+    if (!res.ok) {
+      throw new Error('Pesanan tidak ditemukan atau gagal dimuat.');
     }
 
-    try {
-      setLoading(true);
-      const authToken = token || (typeof window !== 'undefined' ? localStorage.getItem('token') : '');
+    const result = await res.json();
+    setPesanan(result.data || result);
+  } catch (err: any) {
+    setError(err.message || 'Gagal mengambil data pesanan.');
+  } finally {
+    setLoading(false);
+  }
+}, [id, token]);
 
-      const res = await fetch(`http://localhost:3001/api/v1/pesanan/${id}`, {
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${authToken}`,
-        },
-      });
-
-      if (!res.ok) {
-        throw new Error('Pesanan tidak ditemukan atau gagal dimuat.');
-      }
-
-      const result = await res.json();
-      setPesanan(result.data || result);
-    } catch (err: any) {
-      setError(err.message || 'Gagal mengambil data pesanan.');
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  useEffect(() => {
-    fetchPesanan();
-  }, [id, token]);
+useEffect(() => {
+  fetchPesanan();
+}, [fetchPesanan]);
 
   // Initialize Snap Embedded when both snap is ready and token is available
   useEffect(() => {
@@ -160,7 +161,7 @@ function PembayaranContent() {
       console.error('Failed to initialize Snap Embedded:', err);
       setShowFallback(true);
     }
-  }, [snapReady, snapToken, pesanan, id, router]);
+  }, [snapReady, snapToken, pesanan, id, router, fetchPesanan]);
 
   // Fallback: Open Snap Popup
   const handlePayNow = () => {

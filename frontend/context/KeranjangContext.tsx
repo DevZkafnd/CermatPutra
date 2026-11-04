@@ -1,6 +1,6 @@
 'use client';
 
-import { createContext, useContext, useState, useEffect, ReactNode } from 'react';
+import { createContext, useContext, useState, useEffect, useCallback, ReactNode } from 'react';
 import { Keranjang, KeranjangResponse } from '@/types/pesanan.types';
 import apiClient from '@/lib/api';
 import { useAuth } from './AuthContext';
@@ -22,8 +22,8 @@ export function KeranjangProvider({ children }: { children: ReactNode }) {
   const [loading, setLoading] = useState(false);
   const { token } = useAuth(); // Ambil token dari AuthContext buat ngecek status login
 
-  const refreshKeranjang = async () => {
-    // Kalau belum login, jangan buang-buang energi nembak API
+  const refreshKeranjang = useCallback(async () => {
+  // Kalau belum login, jangan buang-buang energi nembak API
     if (!token) {
       setKeranjang({ id: 'guest', item: [], total: 0 });
       setLoading(false);
@@ -32,21 +32,24 @@ export function KeranjangProvider({ children }: { children: ReactNode }) {
 
     try {
       setLoading(true);
+
       const res = await apiClient.get<KeranjangResponse>('/keranjang');
-      // Asumsi backend lu ngembaliin bentuk data keranjang sesuai type
+
+      // Asumsi backend mengembalikan bentuk data keranjang sesuai type
       setKeranjang(res.data.data);
     } catch (err) {
       console.error('Gagal memuat keranjang dari API:', err);
-      // Fallback ke keranjang kosong kalo error
+
+      // Fallback ke keranjang kosong jika error
       setKeranjang({ id: 'error', item: [], total: 0 });
     } finally {
       setLoading(false);
     }
-  };
+  }, [token]);
 
-  const clearCart = () => {
+  const clearCart = useCallback(() => {
     setKeranjang({ id: 'guest', item: [], total: 0 });
-  };
+  }, []);
 
   const addToCart = async (data: { produk_id: string; jumlah: number }) => {
     if (!token) {
@@ -95,7 +98,7 @@ export function KeranjangProvider({ children }: { children: ReactNode }) {
   // Kapanpun token lu berubah (misal dari logout ke login), tarik ulang keranjangnya
   useEffect(() => {
     refreshKeranjang();
-  }, [token]);
+  }, [refreshKeranjang]);
 
   useEffect(() => {
     const handleCartCleared = () => {
@@ -103,8 +106,11 @@ export function KeranjangProvider({ children }: { children: ReactNode }) {
     };
 
     window.addEventListener('cart-cleared-after-login', handleCartCleared);
-    return () => window.removeEventListener('cart-cleared-after-login', handleCartCleared);
-  }, []);
+
+    return () => {
+      window.removeEventListener('cart-cleared-after-login', handleCartCleared);
+    };
+  }, [clearCart]);
 
   return (
     <KeranjangContext.Provider value={{ keranjang, loading, addToCart, removeFromCart, updateJumlah, refreshKeranjang, clearCart }}>
