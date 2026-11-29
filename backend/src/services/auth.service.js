@@ -2,6 +2,9 @@
 const prisma = require('../config/database');
 const { hashPassword, comparePassword } = require('../utils/bcrypt.util');
 const { generateToken } = require('../utils/jwt.util');
+const { OAuth2Client } = require('google-auth-library');
+
+const googleClient = new OAuth2Client(process.env.GOOGLE_CLIENT_ID);
 
 /**
  * Registrasi pengguna baru
@@ -102,8 +105,82 @@ const ambilProfilPengguna = async (idPengguna) => {
   return dataPenggunaBersih;
 };
 
+/**
+ * Login dengan Google OAuth
+ * @param {string} credential - Google ID Token dari frontend
+ * @returns {Object} Token JWT dan data pengguna
+ */
+const loginDenganGoogle = async (credential) => {
+  // Validasi credential
+  if (!credential) {
+    throw new Error('Google credential tidak ditemukan');
+  }
+
+  // Validasi konfigurasi Google Client ID
+  if (!process.env.GOOGLE_CLIENT_ID) {
+    throw new Error('GOOGLE_CLIENT_ID tidak ditemukan di environment variables');
+  }
+
+  try {
+    // Verifikasi Google ID Token
+    const ticket = await googleClient.verifyIdToken({
+      idToken: credential,
+      audience: process.env.GOOGLE_CLIENT_ID,
+    });
+
+    const payload = ticket.getPayload();
+    const email = payload.email;
+    const nama = payload.name;
+
+    // Cari pengguna berdasarkan email
+    let pengguna = await prisma.pengguna.findUnique({
+      where: { email },
+    });
+
+    // Jika pengguna belum terdaftar, buat akun baru
+    if (!pengguna) {
+      // Generate random password untuk memenuhi constraint database
+      const randomPassword = Math.random().toString(36).slice(-12) + Math.random().toString(36).slice(-12);
+      const kataSandiTerhash = await hashPassword(randomPassword);
+
+      pengguna = await prisma.pengguna.create({
+        data: {
+          nama,
+          email,
+          kata_sandi: kataSandiTerhash,
+          role: 'PELANGGAN',
+        },
+      });
+    }
+
+    // Buat JWT token dengan payload id dan role (sama seperti loginPengguna)
+    const token = generateToken({
+      id: pengguna.id,
+      role: pengguna.role,
+    });
+
+    // Hapus kata_sandi dari objek sebelum dikembalikan
+    const { kata_sandi, ...dataPenggunaBersih } = pengguna;
+
+    // Return struktur yang sama dengan loginPengguna
+    return {
+      token,
+      pengguna: dataPenggunaBersih,
+    };
+  } catch (error) {
+    // Handle Google token verification errors
+    if (error.message.includes('Token used too early') || 
+        error.message.includes('Token used too late') ||
+        error.message.includes('Invalid token signature')) {
+      throw new Error('Google token tidak valid atau sudah kadaluarsa');
+    }
+    throw error;
+  }
+};
+
 module.exports = {
   registerPengguna,
   loginPengguna,
   ambilProfilPengguna,
+  loginDenganGoogle,
 };

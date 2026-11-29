@@ -1,5 +1,5 @@
 // Controller untuk autentikasi pengguna
-const { registerPengguna, loginPengguna, ambilProfilPengguna } = require('../services/auth.service');
+const { registerPengguna, loginPengguna, ambilProfilPengguna, loginDenganGoogle } = require('../services/auth.service');
 const { responseSuccess, responseError } = require('../utils/response.util');
 
 /**
@@ -68,8 +68,34 @@ const getProfile = async (req, res) => {
   }
 };
 
+/**
+ * Login dengan Google OAuth
+ * POST /api/v1/auth/google
+ */
+const googleLogin = async (req, res) => {
+  try {
+    const { credential } = req.body;
+
+    // Validasi field wajib
+    if (!credential) {
+      return responseError(res, 'Google credential wajib diisi', 400);
+    }
+
+    const hasilLogin = await loginDenganGoogle(credential);
+
+    return responseSuccess(res, hasilLogin, 'Berhasil login dengan Google', 200);
+  } catch (error) {
+    // Return 401 untuk invalid/expired token
+    if (error.message.includes('tidak valid') || error.message.includes('kadaluarsa')) {
+      return responseError(res, error.message, 401);
+    }
+    return responseError(res, error.message, 400);
+  }
+};
+
 module.exports = {
   register,
   login,
   getProfile,
+  googleLogin,
 };

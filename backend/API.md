@@ -84,6 +84,60 @@ Login dengan email dan password, returns JWT token.
 
 ---
 
+### Login with Google OAuth
+**POST** `/auth/google`
+
+Login menggunakan Google Sign-In (ID Token dari Google Identity Services).
+
+**Request Body:**
+```json
+{
+  "credential": "eyJhbGciOiJSUzI1NiIsImtpZCI6IjdlMDljNDFjNTYzZjM4NDM3MjgxODA..."
+}
+```
+
+**Response (200 OK):**
+```json
+{
+  "status": "success",
+  "message": "Berhasil login dengan Google",
+  "data": {
+    "token": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...",
+    "pengguna": {
+      "id": "uuid",
+      "nama": "John Doe",
+      "email": "john@gmail.com",
+      "role": "PELANGGAN",
+      "dibuat_pada": "2024-01-15T10:30:00.000Z",
+      "diperbarui_pada": "2024-01-15T10:30:00.000Z"
+    }
+  }
+}
+```
+
+**Response (400 Bad Request - Missing Credential):**
+```json
+{
+  "status": "error",
+  "message": "Google credential wajib diisi"
+}
+```
+
+**Response (401 Unauthorized - Invalid Token):**
+```json
+{
+  "status": "error",
+  "message": "Google token tidak valid atau sudah kadaluarsa"
+}
+```
+
+**Notes:**
+- Frontend uses Google Identity Services (popup flow) to obtain the credential (Google ID Token)
+- If email doesn't exist, a new user account is automatically created with role `PELANGGAN`
+- Returns the same JWT token format as standard login for seamless integration
+
+---
+
 ### Get Profile
 **GET** `/auth/profile`
 

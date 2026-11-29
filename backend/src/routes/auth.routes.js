@@ -1,6 +1,6 @@
 const express = require('express');
 const router = express.Router();
-const { register, login, getProfile } = require('../controllers/auth.controller');
+const { register, login, getProfile, googleLogin } = require('../controllers/auth.controller');
 const { verifikasiToken } = require('../middlewares/auth.middleware');
 
 /**
@@ -138,6 +138,77 @@ router.post('/register', register);
  *               message: Email atau kata sandi salah
  */
 router.post('/login', login);
+
+/**
+ * @swagger
+ * /auth/google:
+ *   post:
+ *     summary: Login dengan Google OAuth
+ *     tags: [Auth]
+ *     security: []
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             required:
+ *               - credential
+ *             properties:
+ *               credential:
+ *                 type: string
+ *                 description: Google ID Token dari Google Identity Services
+ *                 example: eyJhbGciOiJSUzI1NiIsImtpZCI6IjdlMDljNDFjNTYzZjM4NDM3MjgxODA...
+ *     responses:
+ *       200:
+ *         description: Login dengan Google berhasil
+ *         content:
+ *           application/json:
+ *             schema:
+ *               type: object
+ *               properties:
+ *                 status:
+ *                   type: string
+ *                   example: success
+ *                 message:
+ *                   type: string
+ *                   example: Berhasil login dengan Google
+ *                 data:
+ *                   type: object
+ *                   properties:
+ *                     token:
+ *                       type: string
+ *                       example: eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...
+ *                     pengguna:
+ *                       $ref: '#/components/schemas/Pengguna'
+ *       400:
+ *         description: Google credential tidak ditemukan atau konfigurasi tidak valid
+ *         content:
+ *           application/json:
+ *             schema:
+ *               $ref: '#/components/schemas/ResponseError'
+ *             examples:
+ *               credentialKosong:
+ *                 summary: Credential tidak dikirim
+ *                 value:
+ *                   status: error
+ *                   message: Google credential wajib diisi
+ *               konfigurasiTidakAda:
+ *                 summary: GOOGLE_CLIENT_ID tidak dikonfigurasi
+ *                 value:
+ *                   status: error
+ *                   message: GOOGLE_CLIENT_ID tidak ditemukan di environment variables
+ *       401:
+ *         description: Google token tidak valid atau sudah kadaluarsa
+ *         content:
+ *           application/json:
+ *             schema:
+ *               $ref: '#/components/schemas/ResponseError'
+ *             example:
+ *               status: error
+ *               message: Google token tidak valid atau sudah kadaluarsa
+ */
+router.post('/google', googleLogin);
 
 /**
  * @swagger
