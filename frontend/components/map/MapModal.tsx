@@ -2,6 +2,7 @@
 
 import { useEffect, useState, useRef } from 'react';
 import { createPortal } from 'react-dom';
+import '@/lib/maplibre-worker';
 import Map, { MapRef } from 'react-map-gl/maplibre';
 import type { Location } from '@/types/ui.types';
 import { useDebounce } from '@/lib/hooks/useDebounce';
@@ -60,11 +61,32 @@ export function MapModal({ isOpen, onClose, initialLocation, onSave }: MapModalP
   }, []);
 
   // Reset location when modal opens
+  // Sinkronisasi lokasi ketika modal dibuka atau koordinat berubah
+const initialLat = initialLocation?.lat;
+const initialLng = initialLocation?.lng;
+
   useEffect(() => {
-    if (isOpen && initialLocation) {
-      setDraftLocation({ ...initialLocation });
+    if (!isOpen || initialLat == null || initialLng == null) {
+      return;
     }
-  }, [isOpen, initialLocation]);
+
+    const nextLocation = {
+      lat: initialLat,
+      lng: initialLng,
+    };
+
+    setDraftLocation(nextLocation);
+
+    // Sinkronkan posisi kamera MapLibre
+    const map = mapRef.current?.getMap();
+
+    if (map) {
+      map.jumpTo({
+        center: [initialLng, initialLat],
+        zoom: 15,
+      });
+    }
+  }, [isOpen, initialLat, initialLng]);
 
   // Fetch search results from Photon API
   useEffect(() => {
@@ -298,9 +320,9 @@ export function MapModal({ isOpen, onClose, initialLocation, onSave }: MapModalP
               <Map
                 ref={mapRef}
                 initialViewState={{
-                  longitude: draftLocation.lng,
-                  latitude: draftLocation.lat,
-                  zoom: 15
+                  longitude: initialLocation?.lng ?? draftLocation.lng,
+                  latitude: initialLocation?.lat ?? draftLocation.lat,
+                  zoom: 15,
                 }}
                 mapStyle={{
                   version: 8,

@@ -35,7 +35,8 @@ export default function Header() {
 
   const handleSearch = (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    router.push(`/produk${keyword ? `?cari=${encodeURIComponent(keyword)}` : ''}`);
+    const cleanKeyword = keyword.trim();
+    router.push(`/produk${cleanKeyword ? `?cari=${encodeURIComponent(cleanKeyword)}` : ''}`);
   };
 
   return (

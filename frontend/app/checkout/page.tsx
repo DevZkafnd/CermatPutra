@@ -166,13 +166,20 @@ export default function HalamanCheckout() {
   const [loadingCODVerification, setLoadingCODVerification] = useState(false);
   const [codVerificationError, setCodVerificationError] = useState<string | null>(null);
 
-  const billingLocation =
-    billing.latitude.trim() !== '' && billing.longitude.trim() !== ''
-      ? {
-          lat: Number(billing.latitude),
-          lng: Number(billing.longitude),
-        }
-      : undefined;
+  const billingLocation = useMemo(() => {
+    if (billing.latitude.trim() === '' || billing.longitude.trim() === '') {
+      return undefined;
+    }
+
+    const lat = Number(billing.latitude);
+    const lng = Number(billing.longitude);
+
+    if (!Number.isFinite(lat) || !Number.isFinite(lng)) {
+      return undefined;
+    }
+
+    return { lat, lng };
+  }, [billing.latitude, billing.longitude]);
 
   const isAddressReady =
     billing.provinsi.trim() !== '' &&

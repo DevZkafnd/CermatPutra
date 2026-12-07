@@ -5,7 +5,14 @@ const nextConfig = {
   
   // Image optimization
   images: {
-    domains: ['localhost'],
+    remotePatterns: [
+      {
+        protocol: 'https',
+        hostname: 'res.cloudinary.com',
+        port: '',
+        pathname: '/zd0t6gxi/**',
+      },
+    ],
   },
   
   // Webpack config (jika diperlukan)

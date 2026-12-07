@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useState, useRef } from 'react';
+import '@/lib/maplibre-worker';
 import Map, { MapRef } from 'react-map-gl/maplibre';
 import type { Location } from '@/types/ui.types';
 import 'maplibre-gl/dist/maplibre-gl.css';

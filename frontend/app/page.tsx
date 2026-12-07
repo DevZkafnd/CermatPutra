@@ -12,7 +12,10 @@ const productGridClassName =
 async function getProdukTerbaru(): Promise<Produk[]> {
   try {
     // Kunci utamanya di sini: Pake http://backend:3001 buat Server Component di dalem Docker
-    const apiUrl = process.env.INTERNAL_API_URL || 'http://backend:3001/api/v1';
+    const apiUrl = process.env.INTERNAL_API_URL;
+    if (!apiUrl) {
+      throw new Error('INTERNAL_API_URL belum dikonfigurasi');
+    }
 
     const res = await fetch(`${apiUrl}/produk?limit=8`, {
       cache: 'no-store'
